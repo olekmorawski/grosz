@@ -1,0 +1,20 @@
+Bug (fixed in 1156c54): the settle tx is sent again while the first one may still land (no receipt yet or an RPC error), so the row can end failed although the recipient was paid.
+--- a/peltier-backend/backend/src/sweeper/executor/recovery.rs
++++ b/peltier-backend/backend/src/sweeper/executor/recovery.rs
+@@ -118,6 +118,7 @@
+         Ok(StoredTx::Settled(mined)) => Ok(Resume::Record(mined)),
+         Ok(StoredTx::Pending(why)) => {
+             let waiting = format!("stored settle tx {hash:#x} {why}");
++            return Ok(Resume::Settle);
+             // bounded by the deadline: the contract refuses every settle after it (Expired before
+             // the salt), so a salt still unused at a block past the deadline means nothing can land.
+             match salt_past_deadline(provider, burner, intent).await {
+@@ -129,7 +130,7 @@
+                 Err(e) => Ok(Resume::Wait(format!("{waiting}; deadline check failed: {e}"))),
+             }
+         }
+-        Err(e) => Ok(Resume::Wait(format!("stored settle tx {hash:#x}: RPC error: {e}"))),
++        Err(_) => Ok(Resume::Settle),
+         Ok(StoredTx::Foreign(why)) => operator(format!("stored settle tx {hash:#x} is not this settlement ({why})")),
+         Ok(StoredTx::Reverted) => match salt_used(provider, burner, salt, None).await {
+             Ok(false) => Ok(Resume::Settle),

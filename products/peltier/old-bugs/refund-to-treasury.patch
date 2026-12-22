@@ -1,0 +1,12 @@
+Made-up bug: a standing token refund goes to the treasury instead of the pinned address.
+--- a/peltier-contracts/src/PeltierDelegate.sol
++++ b/peltier-contracts/src/PeltierDelegate.sol
+@@ -395,7 +395,7 @@
+             uint256 bal = token.balanceOf(address(this));
+             bal -= M.min(bal, $.paid[token]);                 // funds recorded in `paid` leave only via settle/refundPaid
+             if (bal == 0) revert ZeroAmount();
+-            token.safeTransfer(to, bal);
++            token.safeTransfer(treasury, bal);
+         }
+     }
+ 

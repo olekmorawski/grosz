@@ -1,0 +1,45 @@
+{
+  "name": "grosz",
+  "version": "0.1.0",
+  "description": "Symulator płatności krypto: uruchamia prawdziwy produkt na udawanych sieciach, mostach i klientach, psuje rzeczy i rozlicza każdy grosz.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.18"
+  },
+  "bin": {
+    "grosz": "./src/cli.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./evm": "./src/chains/evm.ts",
+    "./solana": "./src/chains/solana.ts",
+    "./tron": "./src/chains/tron.ts",
+    "./bitcoin": "./src/chains/bitcoin.ts",
+    "./across": "./src/services/across.ts",
+    "./uniswap": "./src/services/uniswap.ts",
+    "./circle": "./src/services/circle.ts",
+    "./satora": "./src/services/satora.ts",
+    "./postgres": "./src/services/postgres.ts"
+  },
+  "scripts": {
+    "test": "node --test 'test/*.test.ts'",
+    "typecheck": "tsc --noEmit",
+    "contracts": "node contracts/build.ts",
+    "shop": "node src/cli.ts run examples/shop/product.ts",
+    "clean": "node src/cli.ts clean"
+  },
+  "dependencies": {
+    "@noble/curves": "^1.9.8",
+    "@noble/hashes": "^1.8.2",
+    "@scure/base": "^1.2.6",
+    "@scure/bip39": "^1.6.0",
+    "@solana/web3.js": "^1.99.0",
+    "litesvm": "^0.6.0",
+    "viem": "^2.57.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3"
+  }
+}

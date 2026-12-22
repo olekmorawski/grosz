@@ -1,0 +1,11 @@
+Bug (fixed in d3bceea): a failed row whose Across deposit expired is closed as bounced by refunding a second payment, so the USDC Across returns later stays on the burner.
+--- a/peltier-backend/backend/src/evm_refund.rs
++++ b/peltier-backend/backend/src/evm_refund.rs
+@@ -339,6 +339,7 @@
+ async fn principal_out(pool: &PgPool, s: &DepositSession, chain_id: u64, usdc: U256) -> eyre::Result<bool> {
+     let bridged = s.bridge_amount.as_deref().and_then(|a| a.parse::<U256>().ok());
+     let missing = usdc < bridged.unwrap_or(U256::ONE);
++    return Ok(false);
+     let why = s.error_message.as_deref().unwrap_or_default();
+     if why.starts_with("across deposit EXPIRED") {
+         let tx = s.bridge_tx.as_deref().unwrap_or_default();

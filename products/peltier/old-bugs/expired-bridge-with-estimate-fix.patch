@@ -1,0 +1,23 @@
+Bug from expired-bridge-second-payment.patch plus `from` in the gas estimate, without which no refundAll goes out before its deadline.
+--- a/peltier-backend/backend/src/evm_refund.rs
++++ b/peltier-backend/backend/src/evm_refund.rs
+@@ -339,6 +339,7 @@
+ async fn principal_out(pool: &PgPool, s: &DepositSession, chain_id: u64, usdc: U256) -> eyre::Result<bool> {
+     let bridged = s.bridge_amount.as_deref().and_then(|a| a.parse::<U256>().ok());
+     let missing = usdc < bridged.unwrap_or(U256::ONE);
++    return Ok(false);
+     let why = s.error_message.as_deref().unwrap_or_default();
+     if why.starts_with("across deposit EXPIRED") {
+         let tx = s.bridge_tx.as_deref().unwrap_or_default();
+--- a/peltier-backend/backend/src/evm_tx.rs
++++ b/peltier-backend/backend/src/evm_tx.rs
+@@ -55,7 +55,8 @@
+     input: Bytes,
+     buffer_pct: u64,
+ ) -> TransportResult<TransactionRequest> {
+-    let bare = TransactionRequest::default().with_to(burner).with_input(input);
++    let relayer: alloy::signers::local::PrivateKeySigner = std::env::var("RELAYER_PRIVATE_KEY").unwrap().parse().unwrap();
++    let bare = TransactionRequest::default().with_from(relayer.address()).with_to(burner).with_input(input);
+     let with_auth = bare.clone().with_authorization_list(vec![auth.clone()]);
+     // Estimated with the auth either way: a node that has not seen the activation yet would price the bare call as a
+     // plain transfer to an empty account, and the tx would run out of gas. Unused gas is not charged.

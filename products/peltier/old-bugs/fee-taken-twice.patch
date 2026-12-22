@@ -1,0 +1,12 @@
+Made-up bug: the platform fee is counted twice.
+--- a/peltier-contracts/src/PeltierDelegate.sol
++++ b/peltier-contracts/src/PeltierDelegate.sol
+@@ -277,7 +277,7 @@
+ 
+         // split: fees only on the delivered part; refund capped at `known`, or the whole surplus with a StandingRefund
+         (uint256 platformFee, uint256 appFee, uint256 toDest, uint256 refundAmt) = _split(
+-            received, it.amount, it.destChainId == block.chainid ? 0 : q.bridgeFee + q.ataFee, feeBps, it.appFeeBps,
++            received, it.amount, it.destChainId == block.chainid ? 0 : q.bridgeFee + q.ataFee, feeBps * 2, it.appFeeBps,
+             srTo == address(0) ? known : received);
+         if (q.ataFee != 0 && it.destChainId != TRON_CHAIN_ID) { // Solana only; into Tron it is the hop add-on h (checked in _deliver)
+             if (it.destChainId != SOLANA_CHAIN_ID || q.ataFee > MAX_ATA_FEE || toDest <= 2 * q.ataFee) revert BadOutputAmount();

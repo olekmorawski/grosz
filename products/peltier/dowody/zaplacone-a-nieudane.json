@@ -1,0 +1,37 @@
+{
+ "seed": "t3-1",
+ "cases": [
+  {
+   "id": "p2",
+   "at": 1000,
+   "scenario": "zakup w sklepie",
+   "params": {
+    "from": 2,
+    "to": 1,
+    "usd": 80,
+    "part": 0.41496200188994414,
+    "token": "USDC",
+    "how": "dok\u0142adnie",
+    "think": 6666,
+    "pause": 908016,
+    "second": "NATIVE",
+    "leaves": false,
+    "shop": 1
+   }
+  }
+ ],
+ "troubles": [
+  {
+   "at": 0,
+   "lasts": 30133,
+   "target": 0.37627156754024327,
+   "kind": "blackout"
+  },
+  {
+   "at": 300000,
+   "lasts": 30133,
+   "target": 0.37627156754024327,
+   "kind": "blackout"
+  }
+ ]
+}

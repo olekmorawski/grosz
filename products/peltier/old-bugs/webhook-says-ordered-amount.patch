@@ -1,0 +1,12 @@
+Made-up bug: the webhook reports the ordered amount as settled, whatever arrived.
+--- a/peltier-backend/backend/src/db/lifecycle.rs
++++ b/peltier-backend/backend/src/db/lifecycle.rs
+@@ -484,7 +484,7 @@
+     .execute(pool)
+     .await?;
+ 
+-    session.settled_amount = Some(settled_amount.to_string());
++    session.settled_amount = session.amount.clone().or(Some(settled_amount.to_string()));
+     session.payment_outcome = Some(outcome.to_string());
+     session.overpaid_amount = overpaid;
+ 

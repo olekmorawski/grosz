@@ -1,0 +1,11 @@
+Bug (fixed in f73fce1): the bounce poller refunds only the detected token, not the USDC an expired Across deposit returned to the burner.
+--- a/peltier-backend/backend/src/evm_refund.rs
++++ b/peltier-backend/backend/src/evm_refund.rs
+@@ -406,7 +406,6 @@
+     // A swap session settles in USDC and the burner is the Across depositor: an expired or refunded
+     // bridge returns USDC here, whatever token was detected.
+     if !candidates.contains(&chain.usdc_address) {
+-        candidates.push(chain.usdc_address);
+     }
+     // every refundable token in one attempt: a row ends `bounced` only once nothing is left. A failed
+     // send records nothing, so the row is retried next tick (a sent token then reads 0).

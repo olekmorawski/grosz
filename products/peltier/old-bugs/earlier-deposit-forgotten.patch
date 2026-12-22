@@ -1,0 +1,28 @@
+Bug (fixed in 76d9b5f): a re-claim that switches token or chain forgets the earlier deposit, so nobody ever refunds it.
+--- a/peltier-backend/backend/src/db/lifecycle.rs
++++ b/peltier-backend/backend/src/db/lifecycle.rs
+@@ -237,13 +237,6 @@
+             -- [fix-round I2] a switch to another chain or token keeps the earlier deposit for its refund (right-hand
+             -- sides read the old row)
+             -- [fix-round 3 M-5] the new current token is never also a stray (a switch back, A → B → A)
+-            stray_tokens = array_remove(
+-                CASE WHEN detected_token IS NOT NULL AND source_chain_id IS NOT NULL
+-                          AND (source_chain_id IS DISTINCT FROM $2 OR detected_token IS DISTINCT FROM $3)
+-                          AND NOT (source_chain_id || ':' || detected_token) = ANY(stray_tokens)
+-                     THEN array_append(stray_tokens, source_chain_id || ':' || detected_token)
+-                     ELSE stray_tokens END,
+-                $2::text || ':' || $3),
+             updated_at = now()
+          WHERE id = $1 AND status = ANY($6)
+            -- [rpc-cost B7] a `failed` row re-opens only for a NEW deposit: another chain, another token or more of the same one. The same
+@@ -270,8 +263,8 @@
+     .await?;
+ 
+     if result.rows_affected() > 0 {
+-        if let Some((Some(chain), Some(token), standing, flow)) =
+-            prev.filter(|(c, t, ..)| *c != Some(source_chain_id) || t.as_deref() != Some(detected_token))
++        if let Some((Some(chain), Some(token), standing, flow)) = None::<(Option<i32>, Option<String>, bool, Option<String>)>.and(
++            prev.filter(|(c, t, ..)| *c != Some(source_chain_id) || t.as_deref() != Some(detected_token)))
+         {
+             // the stray pass refunds an EVM stray with a standing refund (a Tron hop's B2 is left to
+             // dest_hop); anything else is parked for a manual refund
