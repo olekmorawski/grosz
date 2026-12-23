@@ -10,7 +10,7 @@ export default {
   name: 'circle',
   scenarios: [],
   async start(world, _rng, p) {
-    const sides: CircleSide[] = p.chains.flatMap((c) => {
+    const sides: CircleSide[] = p.dests.flatMap((c) => {
       const row = p.row[c.id]
       const messenger = row.venues.cctpTokenMessengerV2
       if (!messenger || row.cctpV2Domain === undefined) return []

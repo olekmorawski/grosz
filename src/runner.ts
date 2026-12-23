@@ -67,7 +67,7 @@ function playOnce(file: string, plan: Plan, dir: string): Promise<WorldResult> {
       child.send('ok')
     })
     child.on('exit', (code) => {
-      done(result ?? { seed: plan.seed, payments: 0, troubles: 0, simulatedMs: 0, realMs: 0, unknownHosts: [], timeline: [], broken: `Świat przerwał pracę (kod ${code}). Logi: ${dir}`,
+      done(result ?? { seed: plan.seed, payments: 0, troubles: 0, simulatedMs: 0, realMs: 0, unknownHosts: [], routes: [], timeline: [], broken: `Świat przerwał pracę (kod ${code}). Logi: ${dir}`,
         findings: [{ rule: 'symulator', text: `Świat przerwał pracę (kod ${code}). Logi: ${dir}` }] })
     })
   })

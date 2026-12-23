@@ -13,7 +13,8 @@ export default async function play(c: Case, q: ReturnType<typeof plans.stealth>,
   const { sdk } = p
   const asked = Math.round(q.usd * 100) / 100
   const from = p.chains[q.from % p.chains.length]
-  const to = p.chains[q.to % p.chains.length]
+  const to = p.dests[q.to % p.dests.length]
+  c.route(from.name, to.name)
   const spend = c.rng.hex(32)
   const view = c.rng.hex(32)
   const pub = (k: Hex): Hex => {
@@ -63,7 +64,7 @@ export default async function play(c: Case, q: ReturnType<typeof plans.stealth>,
 
   const state = await status()
   const settled = state === 'swept'
-  c.say(`płatność ma stan ${state}, na adresie stealth: ${(await Promise.all(p.chains.map(async (x) => `${x.name} ${Number(await x.balance(usdc(x), stealth)) / 1e6}`))).join(', ')}`)
+  c.say(`płatność ma stan ${state}, na adresie stealth: ${(await Promise.all(p.dests.map(async (x) => `${x.name} ${Number(await x.balance(usdc(x), stealth)) / 1e6}`))).join(', ')}`)
   // the on-chain announcement is best effort: only a quiet day promises it
   if (settled && !world.timeline.some((l) => l.includes('KŁOPOT'))) {
     const scan = async () => (await sdk.scanStealthAnnouncements(to.client, { viewPrivkey: view, spendPubkey: meta.spendPubkey }, { fromBlock: since })) as any[]
@@ -71,7 +72,7 @@ export default async function play(c: Case, q: ReturnType<typeof plans.stealth>,
     if (!(await scan()).length) c.fail('stealth', `Po udanej płatności skanowanie sieci ${to.name} nie znajduje ogłoszenia`)
   }
 
-  for (const chain of p.chains) await takeOut(chain, owner)
+  for (const chain of p.dests) await takeOut(chain, owner)
   withdrawn = true
   const cost = costs(sent, { crossChain: from !== to, swaps: q.token !== 'USDC' }) + q.fee
   c.mayCost = cost

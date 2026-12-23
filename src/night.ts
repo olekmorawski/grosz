@@ -39,6 +39,21 @@ export function byCustomer(findings: Finding[]): Finding[][] {
   return [...all.values()]
 }
 
+/** A way nobody took proves nothing, and one that never delivers is broken even when every payment on it comes back. */
+export function tellRoutes(routes: Map<string, { went: number; arrived: number }>): string[] {
+  if (!routes.size) return []
+  const all = [...routes]
+  const names = (some: typeof all) => some.map(([name]) => name).join(', ')
+  const untouched = all.filter(([, r]) => !r.went)
+  const never = all.filter(([, r]) => r.went && !r.arrived)
+  return [
+    '', `# Trasy: ${all.length - untouched.length} z ${all.length} sprawdzonych`,
+    ...(untouched.length ? ['', `Ani jednej płatności: ${names(untouched)}.`] : []),
+    ...(never.length ? ['', `Żadna płatność nie dotarła: ${names(never)}.`] : []),
+    '', '| trasa | płatności | dotarło |', '| --- | ---: | ---: |', ...all.filter(([, r]) => r.went).map(([name, r]) => `| ${name} | ${r.went} | ${r.arrived} |`),
+  ]
+}
+
 /** Random days until the morning. Every new failure is repeated on its own at once; the list on disk is always up to date. */
 export async function night(file: string, product: Product, o: Night, log = console.log): Promise<{ list: string; sure: number }> {
   await product.prepare?.()
@@ -47,6 +62,7 @@ export async function night(file: string, product: Product, o: Night, log = cons
   const began = Date.now()
   const bugs: Bug[] = []
   const limits = new Map<string, number>()
+  const routes = new Map((product.routes ?? []).map((name) => [name, { went: 0, arrived: 0 }]))
   const total = { days: 0, payments: 0, troubles: 0, simulatedMs: 0 }
   let next = 1
   let slowest = 0
@@ -66,6 +82,7 @@ export async function night(file: string, product: Product, o: Night, log = cons
       ...part('Potwierdzone', 'Powtórzyły się w osobnej próbie. Ostateczny dowód to linia w kodzie i test w samym produkcie. Jeden błąd może tu być kilka razy, w różnych scenariuszach.', sure, 1),
       ...part('Niepotwierdzone', 'Zdarzyły się, ale nie powtórzyły. To może być rzadki zbieg zdarzeń albo potknięcie symulatora.', unsure, sure.length + 1),
       ...part('Zawiódł Grosz', 'To kłopoty samego symulatora, nie produktu.', ours, sure.length + unsure.length + 1),
+      ...tellRoutes(routes),
       ...(limits.size ? ['', '# Znane granice', '', ...[...limits].map(([text, n]) => `- ${text}: ${n} razy`)] : []),
     ].join('\n')}\n`)
   }
@@ -95,6 +112,10 @@ export async function night(file: string, product: Product, o: Night, log = cons
     total.troubles += r.troubles
     total.simulatedMs += r.simulatedMs
     slowest = Math.max(slowest, r.realMs)
+    for (const { name, arrived } of r.broken ? [] : r.routes) {
+      const of = routes.get(name) ?? { went: 0, arrived: 0 }
+      routes.set(name, { went: of.went + 1, arrived: of.arrived + Number(arrived) })
+    }
     const news: [Bug, Finding][] = []
     for (const found of byCustomer(r.findings)) {
       const fresh = found.filter((f) => {

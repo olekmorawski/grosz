@@ -8,7 +8,7 @@ import type * as plans from './more-plans.ts'
 
 export default async function play(c: Case, q: ReturnType<typeof plans.link>, world: World, p: Peltier): Promise<void> {
   const shop = await newShop(c, world, p, q.fee)
-  const to = p.chains[q.to % p.chains.length]
+  const to = p.dests[q.to % p.dests.length]
   const asked = Math.round(q.usd * 100) / 100
   const expires = q.link === 'po terminie' || q.link === 'płaci po wygaśnięciu linku'
   const made = await insist<any>(world, 'sklep tworzy link', () => http(p, 'POST', '/v1/payment_links', { ...(q.fixed ? { amount: asked.toFixed(2) } : {}), title: c.id, ...(expires ? { expires_at: now(world) + 600 } : {}) }, shop.sk))
@@ -44,6 +44,7 @@ export default async function play(c: Case, q: ReturnType<typeof plans.link>, wo
   for (const payer of q.payers.slice(0, q.link === 'dwóch płacących' ? 2 : 1)) {
     await world.clock.sleep(payer.think)
     const from = p.chains[payer.from % p.chains.length]
+    c.route(from.name, to.name)
     const who = wallet(c)
     const refundTo = wallet(c).address
     c.track('payer', everywhere(p, 'portfel płacącego', who.address))

@@ -32,15 +32,15 @@ export const tronOf = (p: Peltier): Tron => p.extra.tron
 
 const now = (world: World) => Math.floor(world.clock.now() / 1000)
 const units = (usd: number) => BigInt(Math.round(usd * 1e6))
-/** The browser reaches SunSwap's quote API through the gateway too. */
-const browserFetch = (world: World) => (url: string, init?: RequestInit) => fetch(url.replace('https://open.sun.io', world.gateway.url('open.sun.io')), init)
+/** The browser reaches SunSwap's and Across's quote APIs through the gateway too. */
+export const browserFetch = (world: World) => (url: string, init?: RequestInit) => fetch(url.replace(/^https:\/\/(open\.sun\.io|app\.across\.to)/, (_, host) => world.gateway.url(host)), init)
 
 interface Payer {
   me: Wallet
   address: string
   asset: 'usdt' | 'trx'
 }
-async function payer(c: Case, p: Peltier, asset: 'usdt' | 'trx'): Promise<Payer> {
+export async function payer(c: Case, p: Peltier, asset: 'usdt' | 'trx'): Promise<Payer> {
   const { chain } = tronOf(p)
   const me = wallet(c)
   chain.stake(me.address, 10n ** 9n) // a wallet with staked energy: its own network fees are not part of the books
@@ -209,6 +209,7 @@ async function fromTron(c: Case, q: Paying, world: World, p: Peltier, dest: 'bas
   const from = await payer(c, p, q.asset)
   const others = p.chains.filter((x) => x.id !== 8453)
   const to = dest === 'tron' ? chain.id : dest === 'hop' ? others[q.to % others.length].id : 8453
+  c.route('Tron', dest === 'tron' ? 'Tron' : p.chains.find((x) => x.id === to)!.name)
   const who = wallet(c).address
   const recipient = dest === 'tron' ? chain.account('odbiorca na Tronie', who) : everywhere(p, 'odbiorca', who)
   c.track('recipient', recipient)
@@ -245,6 +246,7 @@ async function toTronFromEvm(c: Case, q: Paying, world: World, p: Peltier): Prom
   const { chain } = tronOf(p)
   const { sdk } = p
   const base = p.chains.find((x) => x.id === 8453)!
+  c.route('Base', 'Tron')
   const own = wallet(c)
   // paid from an exchange: the refund address is the person's own wallet, and money sent back to the sender is lost to them
   const from = q.exchange ? wallet(c) : own
@@ -296,7 +298,7 @@ async function toTronFromEvm(c: Case, q: Paying, world: World, p: Peltier): Prom
   const back = reclaim(c, world, p, order, { id: session.id, burner, auth: undefined, status, close: () => (live = false) })
 
   // what a careful customer adds on top of the price for the fees
-  const gross = units(q.usd * 1.045 + 3)
+  const gross = units(q.usd * 1.045 + 7)
   let first = 0
   const sent = await payAs(c, world, q, q.fixed ? gross : units(q.usd), async (x, how) => {
     await sendEvm(c, base, from, burner.address, 'USDC', Number(x) / 1e6, how)
@@ -317,7 +319,7 @@ async function toTronFromEvm(c: Case, q: Paying, world: World, p: Peltier): Prom
     }
   }
   const usd = Number(sent) / 1e6
-  c.mayCost = 3 + usd * 0.02
+  c.mayCost = 6.1 + usd * 0.02
   // a bridge that never fills refunds hours later: the case is not over before the person has asked for that money
   const promised = async () => {
     if (usd) await back
@@ -325,7 +327,7 @@ async function toTronFromEvm(c: Case, q: Paying, world: World, p: Peltier): Prom
   if (!q.fixed) return promised()
   // an underpayment arrives net of fees
   const under = q.how === 'za mało' || q.how === 'w dwóch częściach'
-  c.due = q.how === 'późno' ? 0 : under ? Math.max(0, Math.min(q.usd, first * 0.98 - 3)) : q.usd
+  c.due = q.how === 'późno' ? 0 : under ? Math.max(0, Math.min(q.usd, first * 0.98 - 6.1)) : q.usd
   noSurplus(c, q.usd, recipient)
   await promised()
 }
@@ -391,6 +393,7 @@ export default {
     await deploy(built.vault, DEPLOYERS.vault, [at(pins.usdt), at(pins.spokePool), at(pins.wtrx), at(pins.swapRouter), at(pins.hopForwarder ?? zero)])
     await deploy(built.stealth, DEPLOYERS.stealth, [{ type: 'uint256', value: BigInt(built.maxStealthFee) }])
     await chain.give(chain.native, privateKeyToAccount(RELAYER).address, 1_000_000_000_000n)
+    chain.stake(privateKeyToAccount(RELAYER).address, 10n ** 12n) // rented energy, as in production: stealth withdrawals are refused without it
 
     p.extra.tron = { chain, usdt, pins } satisfies Tron
     return {

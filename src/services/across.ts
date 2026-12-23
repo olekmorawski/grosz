@@ -133,7 +133,7 @@ export class Across implements Part {
     const now = Math.floor(this.world.clock.now() / 1000)
     if (u.pathname.endsWith('/suggested-fees')) {
       const amount = BigInt(u.searchParams.get('amount') ?? '0')
-      const fee = 12_000n + amount / 8_000n
+      const fee = bridgeFee(amount, u.searchParams.get('destinationChainId') === TRON)
       const low = amount < 500_000n
       // the real API quotes the time of a past block; "now" is ahead of a 12 s chain's head and the contract refuses it
       return {
@@ -155,4 +155,7 @@ export class Across implements Part {
   }
 }
 
+const TRON = '728126428'
+/** What the relayers take; delivering to Tron costs them a few dollars of energy. */
+export const bridgeFee = (amount: bigint, intoTron = false) => (intoTron ? 5_500_000n : 12_000n) + amount / 8_000n
 const DEPOSITED = '0x32ed1a409ef04c7b0227189c3a103dc5ac10e775a15b785dcc510201f7c25ad3'

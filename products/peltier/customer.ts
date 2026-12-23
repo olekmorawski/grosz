@@ -1,7 +1,8 @@
 // A customer in a browser: the same SDK functions, in the same order, as the payment widget (useDepositSession).
-import type { Address, Hex } from 'viem'
+import { type Address, type Hex, pad } from 'viem'
 import { type Account, type Case, type Claim, type World, show, usd } from '../../src/index.ts'
 import { type EvmChain, privateKeyToAccount } from '../../src/chains/evm.ts'
+import { TRON_CHAIN_ID } from '../../src/chains/tron.ts'
 import { type Merchant, type Peltier, token } from './world.ts'
 
 export type Wallet = ReturnType<typeof privateKeyToAccount>
@@ -9,7 +10,7 @@ export const wallet = (c: Case): Wallet => privateKeyToAccount(c.rng.hex(32))
 
 /** The same address on every simulated chain, as one place that holds money. */
 export function everywhere(p: Peltier, label: string, address: Address): Account {
-  const parts = p.chains.map((c) => c.account(label, address))
+  const parts = p.dests.map((c) => c.account(label, address))
   return { label: `${label} ${address}`, read: async () => (await Promise.all(parts.map((a) => a.read()))).flat() }
 }
 
@@ -72,6 +73,8 @@ export async function open(c: Case, world: World, p: Peltier, o: Order): Promise
   // nobody keeps a tab open for days, and a tab that polls every 3 s slows every stuck world down
   const opened = world.clock.now()
   const closes = opened + 3 * 3_600_000
+  // into Tron only Base pays the recipient itself; any other chain pays a Base address that this browser made and signed for
+  const leg = o.to.chain.id === TRON_CHAIN_ID ? intoTron(c, world, p, { sessionId: session.id, burner: burner.address, recipient: o.to.address, refundTo, auth, expiresAt: session.expiresAt }) : undefined
   void (async () => {
     while (live && world.clock.now() < closes) {
       await world.clock.sleep(world.clock.now() - opened < 900_000 ? 3_000 : 60_000)
@@ -81,8 +84,10 @@ export async function open(c: Case, world: World, p: Peltier, o: Order): Promise
       const slot = `${u.sourceChainId}`
       let s = signed.get(slot)
       if (!s || BigInt(now()) > s.intent.deadline) {
+        const through = u.sourceChainId === 8453 ? undefined : await leg?.(u.sourceChainId).catch((e: Error & { body?: string }) => (c.say(`nie da się jeszcze przygotować przejścia przez Base: ${e.body ?? e.message}`), null))
+        if (through === null) continue
         const intent = {
-          destChainId: BigInt(o.to.chain.id), destAddr: sdk.intentDestAddr(o.to.address, o.to.chain.id, 'live'), amount: o.amount ?? 0n, deadline: BigInt(now() + 1_800),
+          destChainId: BigInt(o.to.chain.id), destAddr: through ? pad(through) : sdk.intentDestAddr(o.to.address, o.to.chain.id, 'live'), amount: o.amount ?? 0n, deadline: BigInt(now() + 1_800),
           salt: sdk.deriveIntentSalt(session.id, burner.address, u.detectedToken, BigInt(u.detectedAmount)), inToken: u.detectedToken, maxIn: BigInt(u.detectedAmount),
           appFeeBps: BigInt(o.shop?.appFeeBps ?? 0), appFeeRecipient: o.shop?.appFeeBps ? o.shop.appFeeTo : `0x${'0'.repeat(40)}`, maxSlippageBps: 200n, minOut: 0n,
         }
@@ -96,6 +101,22 @@ export async function open(c: Case, world: World, p: Peltier, o: Order): Promise
     }
   })()
   return { id: session.id, burner, auth, status, close: () => (live = false) }
+}
+
+/** The Base leg of a payment into Tron, made once and linked to the payment, as the widget does (its `hopRef`). */
+function intoTron(c: Case, world: World, p: Peltier, x: { sessionId: string; burner: Address; recipient: string; refundTo: Address; auth?: object; expiresAt: number }): (chain: number) => Promise<Address> {
+  let made: { baseBurner: Address } | undefined
+  let linked = false
+  return async (sourceChainId) => {
+    const ttl = Math.max(1_800, x.expiresAt - Math.floor(world.clock.now() / 1000))
+    if (!made) {
+      made = (await p.sdk.createSendHopBurner(p.api, { mode: 'live', recipient: x.recipient, refundEvm: x.refundTo, sourceBurner: x.burner, implementationAddress: p.built.delegate, ttl, auth: x.auth })) as { baseBurner: Address }
+      c.track('transit', everywhere(p, 'adres na Base po drodze na Trona', made.baseBurner))
+    }
+    if (!linked) await p.sdk.linkTronDestHop(p.api, { sourceSessionId: x.sessionId, sourceChainId, b2: made, auth: x.auth })
+    linked = true
+    return made.baseBurner
+  }
 }
 
 /**

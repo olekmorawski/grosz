@@ -69,6 +69,10 @@ export class Case {
   private seen = ''
   /** Reads the product's own final word. */
   claim: (() => Promise<Claim>) | undefined
+  /** The ways this money went, "from → to". */
+  readonly routes = new Set<string>()
+  /** The recipient had some of it in the end. */
+  arrived = false
   /** Extra checks when everything is over. */
   private readonly checks: (() => Promise<void>)[] = []
   private readonly clock: Clock
@@ -95,6 +99,10 @@ export class Case {
   paid(asset: Asset, amount: bigint, how = 'płaci'): void {
     this.paidIn += usd({ asset, amount })
     this.say(`${how} ${show({ asset, amount })}`)
+  }
+
+  route(from: string, to: string): void {
+    this.routes.add(`${from} → ${to}`)
   }
 
   track(role: Role, account: Account): void {
@@ -148,6 +156,7 @@ export class Case {
   /** The books of this case: every cent is with the recipient, back with the payer, or a disclosed cost. */
   async audit(): Promise<void> {
     const at = await this.count()
+    this.arrived = at.recipient >= DUST
     const lost = this.paidIn - at.payer - at.recipient - at.transit - at.fee
     const books = `wpłacono ${money(this.paidIn)}, u odbiorcy ${money(at.recipient)}, wróciło ${money(at.payer)}`
     if (at.stuck.length) this.fail('utknęło', `Pieniądze utknęły: ${at.stuck.join('; ')} (${books})`)

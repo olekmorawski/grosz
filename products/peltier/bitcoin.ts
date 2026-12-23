@@ -1,4 +1,4 @@
-// Pay with Bitcoin: the Bitcoin network, the swap provider and its contracts on the Arbitrum hub, AWS KMS for the seal key,
+// Pay with Bitcoin: the Bitcoin network, the swap provider and its contracts on every hub that runs today, AWS KMS for the seal key,
 // the btc-relayer, and customers doing what the payment widget (useBitcoinDeposit) and the refund page (useBitcoinRefund) do.
 import { createECDH } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -13,13 +13,18 @@ import { type EvmChain, sim } from '../../src/chains/evm.ts'
 import * as htlc from '../../src/chains/htlc-contracts.gen.ts'
 import { type Mood, Satora } from '../../src/services/satora.ts'
 import { insist } from './customer.ts'
-import { stealthKeys } from './flows-lib.ts'
+import { type Place, SOLANA, fresh, holder, stealthKeys } from './flows-lib.ts'
 import { type Part, chosen } from './parts.ts'
 import type { Peltier } from './world.ts'
 
 const HUB = 42161
-/** Where a bridged payment ends: Circle takes the hub's USDC there. */
-const FAR = 8453
+/** Where a bridged payment usually ends: Circle takes the hub's USDC there. */
+const FAR = (p: Peltier): Place => p.chains.find((c) => c.id === 8453)!
+/** The other places Bitcoin can pay to, as far as they run today; Solana always does. */
+const RARE = (i: number) => (p: Peltier): Place => {
+  const today: Place[] = [...p.chains.filter((c) => [1, 10, 137].includes(c.id)), ...(chosen.includes('solana') ? [SOLANA] : [])]
+  return today[i % today.length] ?? FAR(p)
+}
 const BTC_USD = 100_000
 const RELAYER = keccak256(toHex('grosz peltier btc relayer'))
 const ADAPTER: Address = getAddress('0x00000000000000000000000000000000000adab7')
@@ -31,7 +36,9 @@ interface Extra {
   btc: BitcoinChain
   satora: Satora
   arb: EvmChain
-  /** What one bitcoin is worth at the hub's venue, as a share of its usual price. */
+  /** The chains where a swap can end: Arbitrum always, Ethereum and Polygon on the days they run. */
+  hubs: Map<number, EvmChain>
+  /** What one bitcoin is worth at Arbitrum's venue, as a share of its usual price. */
   price(share: number): Promise<void>
   /** The venue is the world's: until this time a price drop touches every payment in flight. */
   lowUntil: number
@@ -56,28 +63,33 @@ async function start(world: World, rng: Rng, p: Peltier) {
   const { pins } = p.built.extra.bitcoin
   // the SDK asks Circle for the bridge fee with the global fetch
   ;(globalThis as { groszIris?: string }).groszIris = world.gateway.url('iris-api.circle.com')
-  const hub = pins.hubs[HUB]
   const arb = p.chains.find((c) => c.id === HUB)!
   const btc = BitcoinChain.start(world, { usd: BTC_USD })
-  const tbtc = await arb.token({ symbol: 'tBTC', decimals: hub.lockDecimals, usd: BTC_USD, at: hub.lockToken })
-  await arb.place(htlc.SimHtlc, pins.htlcErc20)
-  await arb.place(htlc.SimCoordinator, pins.coordinator)
-  await arb.act(pins.coordinator, htlc.SimCoordinator.abi, 'init', [pins.htlcErc20])
-  const venues: Address[] = [hub.quoterV2, hub.universalRouter, hub.swapRouter02]
-  for (const at of venues) await arb.place(htlc.SimBtcDex, at)
-  const price = async (share: number) => {
-    const rate = BigInt(Math.round(BTC_USD * share * 0.999 * 1e6))
-    for (const at of venues) await arb.act(at, htlc.SimBtcDex.abi, 'set', [rate, 10n ** BigInt(hub.lockDecimals)])
+  const openHub = async (chain: EvmChain) => {
+    const hub = pins.hubs[chain.id]
+    const lock = await chain.token({ symbol: 'tBTC', decimals: hub.lockDecimals, usd: BTC_USD, at: hub.lockToken })
+    await chain.place(htlc.SimHtlc, pins.htlcErc20)
+    await chain.place(htlc.SimCoordinator, pins.coordinator)
+    await chain.act(pins.coordinator, htlc.SimCoordinator.abi, 'init', [pins.htlcErc20])
+    const venues: Address[] = [hub.quoterV2, hub.universalRouter, hub.swapRouter02]
+    for (const at of venues) await chain.place(htlc.SimBtcDex, at)
+    const price = async (share: number) => {
+      const rate = BigInt(Math.round(BTC_USD * share * 0.999 * 1e6))
+      for (const at of venues) await chain.act(at, htlc.SimBtcDex.abi, 'set', [rate, 10n ** BigInt(hub.lockDecimals)])
+    }
+    await price(1)
+    return { chain, price, swaps: { htlc: pins.htlcErc20, coordinator: pins.coordinator, token: lock.address, decimals: hub.lockDecimals, version: pins.htlcVersion } }
   }
-  await price(1)
+  const open = await Promise.all(p.chains.filter((c) => pins.hubs[c.id]).map(openHub))
+  const { price } = open.find((h) => h.chain === arb)!
   // the real adapter; its immutables are in the runtime code, so deploy first and copy that to the pinned address
-  const made = await arb.deploy(encodeDeployData({ ...p.built.extra.bitcoin.adapter, args: [p.row[HUB].venues.cctpTokenMessengerV2, hub.usdc] }))
+  const made = await arb.deploy(encodeDeployData({ ...p.built.extra.bitcoin.adapter, args: [p.row[HUB].venues.cctpTokenMessengerV2, pins.hubs[HUB].usdc] }))
   await arb.place({ code: (await arb.call('eth_getCode', [made, 'latest'])) as Hex }, ADAPTER)
   // it watches its gas on every pinned hub, used here or not
   for (const chain of p.chains) if (pins.hubs[chain.id]) await chain.call('anvil_setBalance', [privateKeyToAccount(RELAYER).address, toHex(10n ** 22n)])
-  const satora = Satora.start(world, { btc, hubs: new Map([[arb, { htlc: pins.htlcErc20, coordinator: pins.coordinator, token: tbtc.address, decimals: hub.lockDecimals, version: pins.htlcVersion }]]) })
+  const satora = Satora.start(world, { btc, hubs: new Map(open.map((h) => [h.chain, h.swaps])) })
   kms(world)
-  p.extra.bitcoin = { btc, satora, arb, price, lowUntil: 0 } satisfies Extra
+  p.extra.bitcoin = { btc, satora, arb, hubs: new Map(open.map((h) => [h.chain.id, h.chain])), price, lowUntil: 0 } satisfies Extra
 
   // the relayer wants a second provider per hub on another host
   const reads = Object.keys(pins.hubs).map((id) => {
@@ -131,8 +143,8 @@ interface Story {
   flow: 'A' | 'B' | 'D' | 'E'
   /** The first answer to the refund page's broadcast never arrives. */
   lost?: boolean
-  /** Destination chain; the hub when not said. */
-  dest?: number
+  /** Where the money ends; Arbitrum when not said. */
+  dest?: (p: Peltier) => Place
   mood?: Mood
   /** Something that happens to the world once the customer has paid. */
   after?: (x: Extra, to: Address, world: World) => Promise<void>
@@ -145,9 +157,11 @@ const tokensOf = (chain: EvmChain, label: string, address: Address): Account => 
 
 async function play(c: Case, q: Paying, world: World, p: Peltier, story: Story): Promise<void> {
   const x = p.extra.bitcoin as Extra
-  const { btc, arb } = x
+  const { btc } = x
   const { sdk } = p
-  const far = p.chains.find((c) => c.id === (story.dest ?? HUB))!
+  const far = story.dest?.(p) ?? x.arb
+  c.route('Bitcoin', far.name)
+  const hub = x.hubs.get(sdk.resolveRoute(far.id, Math.floor(world.clock.now() / 1000)).hub)!
   const ip = `10.${[1, 2, 3].map(() => Number(c.rng.hex(1)) % 250).join('.')}`
   const cfg = { apiUrl: p.api, fetch: ((u: any, init: any) => fetch(u, { ...init, headers: { ...init?.headers, 'x-forwarded-for': ip } })) as typeof fetch }
   const account = () => privateKeyToAccount(c.rng.hex(32)).address
@@ -155,11 +169,15 @@ async function play(c: Case, q: Paying, world: World, p: Peltier, story: Story):
   const meta = story.flow === 'D' || story.flow === 'E' ? stealthKeys(c).meta : undefined
   // a stealth checkout or request pays a one-time address derived from the recipient's meta-address
   const stealth = story.flow === 'E' ? sdk.deriveStealthAddress(meta!, c.rng.hex(32)) : undefined
-  let to: Address = stealth?.stealthAddress ?? account()
+  let to: string = stealth?.stealthAddress ?? (far === SOLANA ? fresh(c, far) : account())
+  let recipient: Account
   const appFee = shop && q.appFee ? { bps: 150, recipient: account() } : { bps: 0, recipient: null }
-  const follow = () => c.track('recipient', tokensOf(far, meta ? 'adres stealth' : 'odbiorca', to))
+  const follow = () => {
+    recipient = far === SOLANA ? holder(p, far, 'odbiorca', to) : tokensOf(far as EvmChain, meta ? 'adres stealth' : 'odbiorca', to as Address)
+    c.track('recipient', recipient)
+  }
   if (story.flow !== 'D') follow()
-  if (appFee.recipient) c.track('fee', tokensOf(arb, 'opłata sklepu', appFee.recipient))
+  if (appFee.recipient) c.track('fee', tokensOf(hub, 'opłata sklepu', appFee.recipient))
   // a stealth request always names its amount when paid with Bitcoin
   const open = q.open && story.flow !== 'E'
   const net = open ? 0n : BigInt(q.usd) * 1_000_000n
@@ -173,7 +191,7 @@ async function play(c: Case, q: Paying, world: World, p: Peltier, story: Story):
       return r.session.id as string
     })
   }
-  const hubRpc = createPublicClient({ transport: http(arb.rpc) })
+  const hubRpc = createPublicClient({ transport: http(hub.rpc) })
 
   // the payment page: a new order, the refund code, the swap, the signed ladder, then the address
   const openPage = async () => {
@@ -210,9 +228,9 @@ async function play(c: Case, q: Paying, world: World, p: Peltier, story: Story):
     }
     const st = await sdk.getBtcStatus(cfg)
     const prepared = await sdk.prepareBitcoinSwap({
-      hubClient: hubRpc, hubClientCheck: createPublicClient({ transport: http(arb.rpc.replace('127.0.0.1', 'localhost')) }),
-      keys, mode: 'live', destChainId: far.id, destination: to, net, ...(open ? { payAmount: BigInt(q.usd) * 1_000_000n } : {}),
-      feeBps, appFee, inflight: BigInt(st.hubs[HUB].inflight_lock), nowSecs: Math.floor(world.clock.now() / 1000), satoraBase: world.gateway.url('api.satora.io'),
+      hubClient: hubRpc, hubClientCheck: createPublicClient({ transport: http(hub.rpc.replace('127.0.0.1', 'localhost')) }),
+      keys, mode: 'live', destChainId: far.id, destination: to, solanaAtaMissing: far === SOLANA, net, ...(open ? { payAmount: BigInt(q.usd) * 1_000_000n } : {}),
+      feeBps, appFee, inflight: BigInt(st.hubs[hub.id].inflight_lock), nowSecs: Math.floor(world.clock.now() / 1000), satoraBase: world.gateway.url('api.satora.io'),
     })
     await sdk.attachBtcSwap(cfg, id, auth, prepared.attach)
     return { id, auth, keys, htlc: prepared.htlcAddress as string, sats: prepared.sats as bigint, payBy: prepared.payBy as number, refundAfter: prepared.refundAfter as number }
@@ -237,8 +255,8 @@ async function play(c: Case, q: Paying, world: World, p: Peltier, story: Story):
   const back = wallet(Buffer.from(c.rng.hex(32).slice(2), 'hex'))
   const own = account()
   c.track('payer', btc.account('adres zwrotu', back.address))
-  c.track('payer', tokensOf(arb, 'adres ratunkowy', keys.claimAddress))
-  c.track('payer', tokensOf(arb, 'portfel EVM płacącego', own))
+  c.track('payer', tokensOf(hub, 'adres ratunkowy', keys.claimAddress))
+  c.track('payer', tokensOf(hub, 'portfel EVM płacącego', own))
 
   const started = world.clock.now()
   let failed = false
@@ -253,7 +271,7 @@ async function play(c: Case, q: Paying, world: World, p: Peltier, story: Story):
     return s.status === 'expired' ? 'failed' : 'open'
   }
   c.after(async () => {
-    const got = (await Promise.all(far.tokens.map((t) => far.balance(t, to)))).some((v) => v > 10_000n)
+    const got = (await recipient.read()).some((h) => h.amount > 10_000n)
     if (failed && got) c.fail('obietnica', 'Peltier powiedział „nieudane”, a potem pieniądze jednak dotarły do odbiorcy')
     // flow-b: "The request completes when the USDC arrives"
     if (request && (await session()).status === 'swept') {
@@ -270,7 +288,7 @@ async function play(c: Case, q: Paying, world: World, p: Peltier, story: Story):
   let paid = 0n
   // Circle's forwarding fee on top when bridged
   let refundFee = 0
-  const cost = () => (c.mayCost = (Number(paid) / 1e8) * BTC_USD * (x.lowUntil > started ? 0.085 : 0.015) + 0.1 + (far === arb ? 0 : 0.5) + refundFee)
+  const cost = () => (c.mayCost = (Number(paid) / 1e8) * BTC_USD * (x.lowUntil > started ? 0.085 : 0.015) + 0.1 + (far === hub ? 0 : 0.5) + refundFee)
 
   const send = async (amount: bigint, feeRate: number, how: string) => {
     const fee = BigInt(Math.ceil(walletVsize(1, 1) * feeRate))
@@ -297,7 +315,7 @@ async function play(c: Case, q: Paying, world: World, p: Peltier, story: Story):
   if (slow) void btc.congest(30, q.pause * (q.how === 'niska opłata' ? 5 : 1))
   const first = await send(amount, slow ? 2 : btc.floor() + 2, q.how === 'późno' ? 'płaci po czasie' : 'płaci')
   c.say('zamyka stronę')
-  await story.after?.(x, to, world)
+  await story.after?.(x, to as Address, world)
   if (q.how === 'rozmyśla się') {
     await world.clock.sleep(120_000)
     if (!btc.confirmations(first.tx)) {
@@ -345,11 +363,11 @@ async function play(c: Case, q: Paying, world: World, p: Peltier, story: Story):
   // the recovery rung left wrapped bitcoin on the payer's own address: the refund page moves it out
   const s = await insist<any>(world, 'płacący sprawdza płatność', session)
   if (s.btc?.state !== 'recovered') return
-  const r = await sdk.readRecovery(hubRpc, keys, arb.id)
+  const r = await sdk.readRecovery(hubRpc, keys, hub.id)
   if (r.balance === 0n) return
-  c.say(`strona zwrotów pokazuje ${Number(r.balance) / 1e18} tBTC na adresie ratunkowym; wysyła je do siebie`)
-  const hash: Hex = await insist(world, 'wysłanie tBTC', () => sdk.sendFromRecovery(hubRpc, keys, arb.id, sdk.buildSweepTx(keys, arb.id, own, r.balance)))
-  await arb.landed(hash)
+  c.say(`strona zwrotów pokazuje ${Number(r.balance) / 10 ** p.built.extra.bitcoin.pins.hubs[hub.id].lockDecimals} tBTC na adresie ratunkowym; wysyła je do siebie`)
+  const hash: Hex = await insist(world, 'wysłanie tBTC', () => sdk.sendFromRecovery(hubRpc, keys, hub.id, sdk.buildSweepTx(keys, hub.id, own, r.balance)))
+  await hub.landed(hash)
 }
 
 const scenario = (name: string, weight: number, story: (q: any) => Story, extra: (rng: Rng) => object = () => ({})) => ({
@@ -411,6 +429,9 @@ export default {
     ...(chosen.includes('circle') ? [
       scenario('Flow A: zakup Bitcoinem z dostawą na inną sieć', 2, () => ({ flow: 'A', dest: FAR })),
       scenario('Flow B: prośba płacona Bitcoinem z dostawą na inną sieć', 2, () => ({ flow: 'B', dest: FAR })),
+      // Ethereum takes 50 USDC or more
+      scenario('trasa: Flow A, Bitcoinem na rzadszą sieć', 3, (q) => ({ flow: 'A', dest: RARE(q.to) }), (rng) => ({ usd: rng.int(60, 4_000), to: rng.int(0, 11) })),
+      scenario('trasa: Flow B, Bitcoinem na rzadszą sieć', 3, (q) => ({ flow: 'B', dest: RARE(q.to) }), (rng) => ({ usd: rng.int(60, 4_000), to: rng.int(0, 11) })),
     ] : []),
   ],
 } satisfies Part

@@ -13,7 +13,7 @@ import { cacheDir, root } from '../../src/paths.ts'
 import { exclusive } from '../../src/tools.ts'
 import { type Building, chosen, parts } from './parts.ts'
 
-const PELTIER = resolve(process.env.PELTIER_DIR ?? join(root, '..', 'peltier'))
+export const PELTIER = resolve(process.env.PELTIER_DIR ?? join(root, '..', 'peltier'))
 /** `PELTIER_REFS=backend=<commit>,contracts=<commit>,web=<commit>` builds older versions, to replay a bug that is already fixed. */
 const REFS = Object.fromEntries((process.env.PELTIER_REFS ?? '').split(',').filter(Boolean).map((x) => x.split('='))) as Record<string, string>
 /** `PELTIER_PATCH=<file.patch>` is applied to the copy, to bring back one fixed bug (see old-bugs/). */
@@ -165,6 +165,8 @@ async function make(): Promise<void> {
   const code = Object.fromEntries(await Promise.all(rows.map(async (c) => [c.chainId, await bake(c, table.delegate.registry, artifact)] as const)))
   for (const c of table.chains) if (code[c.chainId]) [c.delegateV2Deployed, c.delegateV2CodeHash] = [true, keccak256(code[c.chainId].delegate)]
   pin()
+  // a chain that only receives has none of the payment contracts, just the one a stealth recipient withdraws through
+  for (const c of (table.chains as ChainRow[]).filter((x) => x.destOnly && !x.testnet)) code[c.chainId] = await bake(c, table.delegate.registry, artifact)
 
   const extra: Record<string, unknown> = {}
   const building: Building = { original: PELTIER, copy: COPY, home: HOME, run }

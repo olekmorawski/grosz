@@ -44,7 +44,8 @@ async function delivered(c: Case, world: World, p: Peltier, path: string, body: 
 async function fromWallet(c: Case, q: Push, world: World, p: Peltier): Promise<void> {
   const { chain, usdc, pay } = p.extra.solana as State
   const sender = key32(c)
-  const to = q.to === undefined ? undefined : p.chains[q.to % p.chains.length]
+  const to = q.to === undefined ? undefined : p.dests[q.to % p.dests.length]
+  c.route('Solana', to?.name ?? 'Solana')
   const solTo = key32(c).publicKey
   const recipient: string = to ? evmWallet(c).address : solTo.toBase58()
   const amount = BigInt(Math.round(q.usd * 100)) * 10_000n
@@ -87,6 +88,7 @@ async function fromWallet(c: Case, q: Push, world: World, p: Peltier): Promise<v
 async function toWallet(c: Case, q: Push, world: World, p: Peltier): Promise<void> {
   const { chain: solana, usdc: solUsdc } = p.extra.solana as State
   const from = p.chains[(q.from ?? 0) % p.chains.length]
+  c.route(from.name, 'Solana')
   const sender = evmWallet(c)
   const to = key32(c).publicKey
   const usdc = token(from, 'USDC') as Token
@@ -147,7 +149,7 @@ export default [
   story('Flow C: wysyłka z portfela Solany na Solanę', 2, fromWallet),
   story('Flow C: konto tokenowe jako odbiorca', 1, tokenAccount),
   ...(chosen.includes('circle') ? [
-    story('Flow C: wysyłka z portfela Solany do sieci EVM', 2, fromWallet, (rng) => ({ to: rng.int(0, 2) })),
-    story('Flow C: wysyłka z portfela EVM na Solanę', 2, toWallet, (rng) => ({ from: rng.int(0, 2) })),
+    story('Flow C: wysyłka z portfela Solany do sieci EVM', 2, fromWallet, (rng) => ({ to: rng.int(0, 4) })),
+    story('Flow C: wysyłka z portfela EVM na Solanę', 2, toWallet, (rng) => ({ from: rng.int(0, 3) })),
   ] : []),
 ]

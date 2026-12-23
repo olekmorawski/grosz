@@ -12,7 +12,8 @@ import type * as plans from './more-plans.ts'
 export default async function play(c: Case, q: ReturnType<typeof plans.exchange>, world: World, p: Peltier): Promise<void> {
   const asked = Math.round(q.usd * 100) / 100
   const from = p.chains[q.from % p.chains.length]
-  const to = p.chains[q.to % p.chains.length]
+  const to = p.dests[q.to % p.dests.length]
+  c.route(from.name, to.name)
   const me = wallet(c).address
   const back = wallet(c).address
   c.track('recipient', everywhere(p, 'odbiorca', me))

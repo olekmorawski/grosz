@@ -90,7 +90,7 @@ async function present(c: Case, world: World, gate: Gate, header: string): Promi
 /** A client of the standard form, its wallet and the books of the story: the merchant gets the price once iff access is given. */
 async function direct(c: Case, world: World, p: Peltier, q: { chain: number; usd: number }) {
   // Ethereum is never offered
-  const chains = p.chains.filter((x) => x.id !== 1)
+  const chains = p.dests.filter((x) => x.id !== 1)
   const chain = chains[q.chain % chains.length]
   const made = await shopGate(c, world, p, q.usd)
   const price = units(Number(made.gate.price))
@@ -121,7 +121,7 @@ async function direct(c: Case, world: World, p: Peltier, q: { chain: number; usd
 }
 
 const AGAIN = ['raz', 'gubi odpowiedź sklepu', 'gubi odpowiedź Peltiera', 'dwa naraz', 'Peltier znika na dwie minuty'] as const
-const exact = (rng: Rng) => ({ chain: rng.int(0, 2), usd: rng.amount(1, 200), think: rng.amount(1_000, 30_000), how: rng.pick(AGAIN) })
+const exact = (rng: Rng) => ({ chain: rng.int(0, 4), usd: rng.amount(1, 200), think: rng.amount(1_000, 30_000), how: rng.pick(AGAIN) })
 
 async function paysOnce(c: Case, q: ReturnType<typeof exact>, world: World, p: Peltier): Promise<void> {
   const x = await direct(c, world, p, q)
@@ -149,7 +149,7 @@ async function paysOnce(c: Case, q: ReturnType<typeof exact>, world: World, p: P
 }
 
 const WHY = ['po terminie', 'jeszcze nieważna', 'zaraz wygaśnie', 'za mała kwota', 'inny odbiorca', 'bez pieniędzy', 'zepsuty podpis'] as const
-const refused = (rng: Rng) => ({ chain: rng.int(0, 2), usd: rng.amount(1, 200), why: rng.pick(WHY), then: rng.chance(0.5) })
+const refused = (rng: Rng) => ({ chain: rng.int(0, 4), usd: rng.amount(1, 200), why: rng.pick(WHY), then: rng.chance(0.5) })
 
 async function getsRefused(c: Case, q: ReturnType<typeof refused>, world: World, p: Peltier): Promise<void> {
   const x = await direct(c, world, p, q)
@@ -179,7 +179,7 @@ async function getsRefused(c: Case, q: ReturnType<typeof refused>, world: World,
 }
 
 const WHO = ['obcy z własną ofertą', 'obcy bez claim', 'obcy w innej bramce', 'obcy wysyła podpis sam na łańcuch'] as const
-const copied = (rng: Rng) => ({ chain: rng.int(0, 2), usd: rng.amount(1, 200), who: rng.weighted([[3, WHO[0]], [2, WHO[1]], [2, WHO[2]], [1, WHO[3]]]), later: rng.pick([1_000, 120_000, 3_600_000]) })
+const copied = (rng: Rng) => ({ chain: rng.int(0, 4), usd: rng.amount(1, 200), who: rng.weighted([[3, WHO[0]], [2, WHO[1]], [2, WHO[2]], [1, WHO[3]]]), later: rng.pick([1_000, 120_000, 3_600_000]) })
 
 async function getsCopied(c: Case, q: ReturnType<typeof copied>, world: World, p: Peltier): Promise<void> {
   const x = await direct(c, world, p, q)
@@ -213,13 +213,14 @@ async function getsCopied(c: Case, q: ReturnType<typeof copied>, world: World, p
 // ── Peltier's own offer: a checkout session ───────────────────────────────────
 
 const HOW = ['dokładnie', 'za mało', 'dwa naraz', 'droższa bramka', 'gubi odpowiedź'] as const
-const checkout = (rng: Rng) => ({ usd: rng.amount(12, 2_000), from: rng.int(0, 2), to: rng.int(0, 2), think: rng.amount(3_000, 300_000), how: rng.weighted([[5, HOW[0]], [2, HOW[1]], [2, HOW[2]], [1, HOW[3]], [1, HOW[4]]]) })
+const checkout = (rng: Rng) => ({ usd: rng.amount(12, 2_000), from: rng.int(0, 3), to: rng.int(0, 4), think: rng.amount(3_000, 300_000), how: rng.weighted([[5, HOW[0]], [2, HOW[1]], [2, HOW[2]], [1, HOW[3]], [1, HOW[4]]]) })
 
 async function throughCheckout(c: Case, q: ReturnType<typeof checkout>, world: World, p: Peltier): Promise<void> {
   const { shop, gate, other } = await shopGate(c, world, p, q.usd)
   const asked = Number(gate.price)
   const from = p.chains[q.from % p.chains.length]
-  const to = p.chains[q.to % p.chains.length]
+  const to = p.dests[q.to % p.dests.length]
+  c.route(from.name, to.name)
   const payer = wallet(c)
   const refundTo = wallet(c).address
   c.track('payer', everywhere(p, 'portfel płacącego', payer.address))

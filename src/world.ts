@@ -25,6 +25,8 @@ export interface WorldResult {
   findings: Finding[]
   /** Hosts the product called and nobody simulates. */
   unknownHosts: string[]
+  /** The ways the money went, once per customer, and whether it reached the recipient. */
+  routes: { name: string; arrived: boolean }[]
   timeline: string[]
   slept?: boolean
   /** Why nothing this world found can be trusted. */
@@ -192,6 +194,7 @@ export class World {
       realMs: Date.now() - this.began,
       findings: [...this.findings, ...cases.flatMap((c) => c.findings)],
       unknownHosts: [...this.gateway.unknown.keys()],
+      routes: cases.flatMap((c) => [...c.routes].map((name) => ({ name, arrived: c.arrived }))),
       timeline: this.timeline,
       slept: this.clock.slept,
       broken: this.broken,

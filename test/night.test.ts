@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { kind } from '../src/case.ts'
-import { byCustomer, nextTime, night } from '../src/night.ts'
+import { byCustomer, nextTime, night, tellRoutes } from '../src/night.ts'
 import shop from '../examples/shop/product.ts'
 
 const stuck = (text: string, scenario = 'zakup') => ({ rule: 'utknęło', scenario, text })
@@ -22,6 +22,14 @@ test('one bug has one name, whatever the amounts, coins and addresses', () => {
 test('one customer is one entry, the whole world another', () => {
   const [a, b, c] = [{ ...stuck('x'), case: 'p1' }, { ...stuck('y'), case: 'p1' }, { rule: 'awaria', text: 'z' }]
   assert.deepEqual(byCustomer([a, c, b]), [[a, b], [c]])
+})
+
+test('a way nobody took and one that never delivers are named', () => {
+  const text = tellRoutes(new Map([['A → B', { went: 3, arrived: 2 }], ['A → C', { went: 0, arrived: 0 }], ['B → C', { went: 4, arrived: 0 }]])).join('\n')
+  assert.match(text, /2 z 3 sprawdzonych/)
+  assert.match(text, /Ani jednej płatności: A → C\./)
+  assert.match(text, /Żadna płatność nie dotarła: B → C\./)
+  assert.deepEqual(tellRoutes(new Map()), [])
 })
 
 test('the morning is the next time the clock shows the hour', () => {

@@ -24,7 +24,7 @@ export default {
   ],
   async start(world, _rng, p) {
     const { Announcer } = contracts(world.path('more'))
-    await Promise.all(p.chains.map((c) => c.place(Announcer, ERC5564)))
+    await Promise.all(p.dests.map((c) => c.place(Announcer, ERC5564)))
     return { env: { STEALTH_ANNOUNCE_ONCHAIN: 'true' } }
   },
 } satisfies Part

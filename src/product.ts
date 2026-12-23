@@ -22,6 +22,8 @@ export interface Product<S = any> {
   prepare?(): Promise<void>
   start(world: World, rng: Rng): Promise<S>
   scenarios: Scenario<S>[]
+  /** Every way the money can go, as `Case.route` writes it: the night's list names those that nobody took or that never delivered. */
+  routes?: string[]
   /** Simulated time after the last event in which everything has to end. */
   settleWithin: number
   /** Bugs already reported: listed apart, so that they do not drown new ones. `match` must be narrow. */

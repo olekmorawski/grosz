@@ -13,6 +13,7 @@ import { COMMON, lookupTable, pool as orcaPool, qrPage } from './solana-qr.ts'
 import flowC from './solana-c.ts'
 import { claimOf, everywhere, insist, open, send as sendEvm, wallet as evmWallet } from './customer.ts'
 import { type Part, chosen } from './parts.ts'
+import { PELTIER } from './prepare.ts'
 import type { Merchant, Peltier } from './world.ts'
 
 export const SOLANA_ID = 7565164
@@ -30,6 +31,13 @@ export interface State {
   usdc: SolanaToken
   /** The payment widget's own modules, built from peltier-web. */
   pay: any
+}
+
+/** What Peltier's deployment guide tells the operator to put in the address table: a gap there is a gap here. */
+function guideTable(): PublicKey[] {
+  const guide = readFileSync(join(PELTIER, 'peltier-backend/DEPLOYMENT.md'), 'utf8')
+  const list = guide.slice(guide.indexOf('SOLANA_PELTIER_ALT')).match(/```\n([\s\S]*?)```/)?.[1] ?? ''
+  return list.trim().split(/\s+/).map((k) => new PublicKey(k))
 }
 
 const seeded = (...of: string[]) => Keypair.fromSeed(createHash('sha256').update(of.join('/')).digest())
@@ -129,6 +137,16 @@ function cctp(chain: SolanaChain, p: Peltier, program: string): void {
     domain: 5,
     recipient: `0x${Buffer.from(TOKEN_MESSENGER.toBytes()).toString('hex')}`,
     height: async () => BigInt(chain.currentSlot()),
+    // shortcut: Circle's forwarder writes the result itself (its transaction needs a lookup table); Peltier's own delivery plays the program, so some forwards fail
+    async deliver(message: string) {
+      const m = Buffer.from(message.slice(2), 'hex')
+      const nonce = m.subarray(12, 44)
+      const used = pda(MESSAGE_TRANSMITTER, 'used_nonce', nonce)
+      if (nonce[0] < 64 || m.length < 441) throw new Error('forwarder gave up')
+      if (chain.svm.getAccount(used)) return
+      account(used, Buffer.alloc(1), MESSAGE_TRANSMITTER)
+      chain.give(usdc, new PublicKey(m.subarray(409, 441)), m.readBigUInt64BE(240) - m.readBigUInt64BE(336))
+    },
     async burns() {
       return chain.calls(TOKEN_MESSENGER).filter((x) => !attested.has(x.signature) && burn.equals(x.data.subarray(0, 8))).map((x) => {
         const d = Buffer.from(x.data)
@@ -277,8 +295,9 @@ export function walletAccount(chain: SolanaChain, label: string, owner: PublicKe
 async function fromSolana(c: Case, q: Paying, world: World, p: Peltier): Promise<void> {
   const { chain, usdc, pay } = p.extra.solana as State
   const wallet = key32(c)
-  const to = q.to === undefined ? undefined : p.chains[q.to % p.chains.length]
+  const to = q.to === undefined ? undefined : p.dests[q.to % p.dests.length]
   const destId = to?.id ?? SOLANA_ID
+  c.route('Solana', to?.name ?? 'Solana')
   const shopFlow = q.flow === 'A' || q.flow === 'D'
   const secret = q.flow === 'D' || q.flow === 'E'
   chain.give(chain.native, wallet.publicKey, RESERVE)
@@ -447,6 +466,7 @@ async function fromSolana(c: Case, q: Paying, world: World, p: Peltier): Promise
 async function toSolana(c: Case, q: Paying, world: World, p: Peltier): Promise<void> {
   const { chain } = p.extra.solana as State
   const from = p.chains[(q.from ?? 0) % p.chains.length]
+  c.route(from.name, 'Solana')
   const payer = evmWallet(c)
   const shopFlow = q.flow === 'A' || q.flow === 'D'
   const sol = q.flow === 'D' || q.flow === 'E' ? stealthSol(c, world, p) : undefined
@@ -503,7 +523,6 @@ const scenario = (name: string, weight: number, tokens: Paying['token'][], extra
 })
 
 const WHAT = { A: 'zakup w sklepie', B: 'prośba o płatność', D: 'zakup stealth', E: 'prośba stealth' } as const
-const evmOf = (rng: Rng) => rng.int(0, 2)
 /** One row per cell of the flow table that has a Solana leg. */
 const cells = (['A', 'B', 'D', 'E'] as const).flatMap((flow) => {
   const w = flow === 'A' || flow === 'B' ? 2 : 1
@@ -514,9 +533,9 @@ const cells = (['A', 'B', 'D', 'E'] as const).flatMap((flow) => {
     scenario(`${name}, kodem QR z Solany na Solanę`, w, ['USDC', 'USDC', 'SOL', 'BONK'], (rng) => ({ flow, qr: true, leaves: rng.chance(0.3), open: open(rng) })),
     // both directions between Solana and EVM need Circle
     ...(chosen.includes('circle') ? [
-      scenario(`${name}, z portfela Solany do sieci EVM`, 1, ['USDC', 'BONK'], (rng) => ({ flow, to: evmOf(rng) })),
-      scenario(`${name}, kodem QR z Solany do sieci EVM`, 1, ['USDC', 'SOL'], (rng) => ({ flow, qr: true, to: evmOf(rng) })),
-      scenario(`${name}, z sieci EVM na Solanę`, w, ['USDC', 'USDC', 'NATIVE', 'USDT'], (rng) => ({ flow, from: evmOf(rng) }), toSolana),
+      scenario(`${name}, z portfela Solany do sieci EVM`, 1, ['USDC', 'BONK'], (rng) => ({ flow, to: rng.int(0, 4) })),
+      scenario(`${name}, kodem QR z Solany do sieci EVM`, 1, ['USDC', 'SOL'], (rng) => ({ flow, qr: true, to: rng.int(0, 4) })),
+      scenario(`${name}, z sieci EVM na Solanę`, w, ['USDC', 'USDC', 'NATIVE', 'USDT'], (rng) => ({ flow, from: rng.int(0, 3) }), toSolana),
     ] : []),
   ]
 })
@@ -527,6 +546,11 @@ export default {
     scenario('Flow A: zakup, płatność z portfela Solany w SOL', 1, ['SOL'], () => ({ flow: 'A' })),
     scenario('Flow A: zakup, kodem QR przychodzi inny token niż wybrany', 1, ['BONK'], () => ({ flow: 'A', qr: true, other: true, how: 'dokładnie' })),
     ...flowC,
+    // the last of `dests` is the network that only receives; random days hardly get there from here
+    ...(chosen.includes('circle') ? [
+      scenario('trasa: Flow A, z portfela Solany na HyperEVM', 1, ['USDC'], () => ({ flow: 'A', to: 4 })),
+      scenario('trasa: Flow B, kodem QR z Solany na HyperEVM', 1, ['USDC', 'SOL'], () => ({ flow: 'B', qr: true, to: 4 })),
+    ] : []),
   ],
   async build(b) {
     const out = join(b.home, 'solana')
@@ -577,7 +601,7 @@ export default {
       env: {
         SOLANA_RPC_URL: chain.rpc, SOLANA_RELAYER_PRIVATE_KEY: base58(relayer.secretKey), SOLANA_TREASURY: treasury.toBase58(),
         SOLANA_INTENT_PROGRAM_ID: PROGRAM.toBase58(), SOLANA_JUPITER_URL: world.gateway.url('lite-api.jup.ag'),
-        SOLANA_PELTIER_ALT: lookupTable(chain, COMMON(USDC, [PROGRAM, JUPITER, treasury, ata(treasury, USDC), PublicKey.findProgramAddressSync([Buffer.from('pool')], JUPITER)[0]])).toBase58(),
+        SOLANA_PELTIER_ALT: lookupTable(chain, COMMON(USDC, [...guideTable(), PROGRAM, JUPITER, treasury, ata(treasury, USDC), PublicKey.findProgramAddressSync([Buffer.from('pool')], JUPITER)[0]])).toBase58(),
       },
       programs: ['solana-indexer', 'solana-sweeper'].map((name) => ({ name, args: [name] })),
     }

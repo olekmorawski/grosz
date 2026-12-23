@@ -26,7 +26,7 @@ interface Common {
   think: number
 }
 const common = (rng: Rng): Common => ({
-  chain: rng.int(0, 2), usd: rng.amount(12, 500), periods: rng.int(3, 4), appFeeBps: rng.pick([0, 0, 250]), maxFeeBps: rng.pick([80, 100, 50]),
+  chain: rng.int(0, 3), usd: rng.amount(12, 500), periods: rng.int(3, 4), appFeeBps: rng.pick([0, 0, 250]), maxFeeBps: rng.pick([80, 100, 50]),
   share: rng.pick([1, 0.6, 0.4]), starts: rng.pick([-120, 30, 600]), think: rng.int(0, 120),
 })
 

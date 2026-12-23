@@ -1,14 +1,51 @@
 // Where the payer of flows A, B, D and E pays from: a QR transfer, an exchange withdrawal, Pay from Hyperliquid, Tron.
+import { Keypair, PublicKey } from '@solana/web3.js'
 import { type Address, type Hex, getAddress, recoverTypedDataAddress, toFunctionSelector } from 'viem'
-import { toTron } from '../../src/chains/tron.ts'
+import { TRON_CHAIN_ID, toTron } from '../../src/chains/tron.ts'
 import { type EvmChain, privateKeyToAccount } from '../../src/chains/evm.ts'
-import type { Case, World } from '../../src/index.ts'
+import type { Account, Case, World } from '../../src/index.ts'
 import { type Wallet, everywhere, insist, send, wallet } from './customer.ts'
-import { now, units } from './more-lib.ts'
+import { gross, now, units } from './more-lib.ts'
 import { type Peltier, usdc } from './world.ts'
 
 export type Source = 'qr' | 'giełda' | 'hl' | 'tron'
 export const base = (p: Peltier): EvmChain => p.chains.find((x) => x.id === 8453)!
+
+// ── where the money ends: an EVM chain, Solana or Tron ──────────────────────
+export interface Place {
+  id: number
+  name: string
+}
+export const TRON: Place = { id: TRON_CHAIN_ID, name: 'Tron' }
+export const SOLANA: Place = { id: 7565164, name: 'Solana' }
+export function holder(p: Peltier, at: Place, label: string, address: string): Account {
+  if (at === TRON) return p.extra.tron.chain.account(label, p.sdk.tronToHex(address))
+  if (at === SOLANA) return p.extra.solana.chain.account(label, new PublicKey(address))
+  return everywhere(p, label, address as Address)
+}
+/** The address of a wallet nobody has used yet. */
+export const fresh = (c: Case, at: Place): string => {
+  if (at === SOLANA) return Keypair.fromSeed(Buffer.from(c.rng.hex(32).slice(2), 'hex')).publicKey.toBase58()
+  const { address } = wallet(c)
+  return at === TRON ? toTron(address) : address
+}
+
+/** What the payment page asks for: the price with every fee on top. */
+export async function dueFor(world: World, p: Peltier, from: Source, asked: number, chain: EvmChain, to: Place): Promise<number> {
+  const { sdk } = p
+  if (to === TRON) {
+    const fee = await insist<bigint>(world, 'opłata mostu na Trona', async () => {
+      const d = await sdk.getTronDestination(p.api, units(asked))
+      if (!d.available) throw new Error('Tron jest chwilowo niedostępny')
+      return d.bridgeFee
+    })
+    return Number(sdk.tronGross(units(asked), 0, chain.id, fee)) / 1e6
+  }
+  const account = to === SOLANA ? 0.6 : 0 // opening the recipient's USDC account
+  return (from === 'hl' ? Number(sdk.usdcNeed(units(asked), 0n, chain.id !== to.id)) / 1e6 : gross(asked)) + account
+}
+/** What the last network keeps on top of the bridge's share: Across into Tron takes about 5.5 USDT, and the page adds 10%. */
+export const extraCost = (to: Place, sent: number): number => (to === TRON ? 6.1 + sent * 0.0002 : to === SOLANA ? 0.6 : 0)
 
 // ── Hyperliquid: balances, the signed withdrawal, and the delivery on Base ───
 /** Today's delivery fee from fees.md, and under 0.01 USDC of Hyperliquid's own. */
@@ -148,6 +185,22 @@ export async function tronPay(c: Case, world: World, p: Peltier, from: TronPayer
   return Number(due) / 1e6
 }
 
+/**
+ * A Tron payment to a chain behind Base has two sessions: the Tron one rules until it is swept, then the one on Base does.
+ * What waits at its one-time Base address goes back to the payer's own key there.
+ */
+export function overBase(c: Case, world: World, p: Peltier, from: TronPayer, s: any, auth?: object): () => Promise<string> {
+  c.track('payer', everywhere(p, 'adres płacącego na EVM', from.me.address))
+  c.track('transit', everywhere(p, 'jednorazowy adres na Base', getAddress(s.routing.recipient.length === 42 ? s.routing.recipient : p.sdk.tronToHex(s.routing.recipient))))
+  return async () => {
+    const read = async (id: string, a?: object): Promise<string> => (await insist<any>(world, 'stan płatności', () => p.sdk.getSession(p.api, id, a))).status
+    const own = await read(s.id)
+    if (own !== 'swept') return own
+    const next = await read(s.parent_id, auth)
+    return next === 'pending' ? 'bridging' : next
+  }
+}
+
 export const floorKeys = (c: Case) => {
   const key = c.rng.hex(32)
   return { key, floorSigner: privateKeyToAccount(key).address }
@@ -171,7 +224,7 @@ export async function withdraw(c: Case, world: World, p: Peltier, keys: { spendP
   const key = sdk.computeStealthKey(keys.spendPrivkey, keys.viewPrivkey, ephemeral)
   if (key.stealthAddress.toLowerCase() !== stealth.toLowerCase()) return c.fail('stealth', `Odbiorca wylicza z ogłoszenia adres ${key.stealthAddress}, a pieniądze poszły na ${stealth}`)
   const who = privateKeyToAccount(key.stealthPrivkey)
-  for (const chain of p.chains) {
+  for (const chain of p.dests) {
     const t = usdc(chain)
     for (let attempt = 0; ; attempt++) {
       const value = await chain.balance(t, who.address)
@@ -192,5 +245,30 @@ export async function withdraw(c: Case, world: World, p: Peltier, keys: { spendP
     for (const h of await chain.holdings(who.address)) {
       if (h.amount > 0n && h.asset !== t) await chain.landed(await chain.pay(who, h.asset, to, h.amount)).catch((e) => c.say(`ręczna wypłata ${h.asset.symbol}: ${(e as Error).message}`))
     }
+  }
+}
+
+/** The same for a payment into Tron: one signature with the one-time key, and Peltier's relay sends it for 3 USDT. */
+export async function withdrawTron(c: Case, world: World, p: Peltier, keys: { spendPrivkey: Hex; viewPrivkey: Hex }, ephemeral: Hex, vault: string, to: string): Promise<void> {
+  const { sdk } = p
+  const { chain, usdt } = p.extra.tron
+  const key = sdk.computeStealthKey(keys.spendPrivkey, keys.viewPrivkey, ephemeral)
+  const mine = sdk.hexToTron(sdk.tronStealthVault(key.stealthAddress, 'live'))
+  if (mine !== vault) return c.fail('stealth', `Odbiorca wylicza z ogłoszenia skrytkę ${mine}, a pieniądze poszły na ${vault}`)
+  for (let attempt = 0; ; attempt++) {
+    const value: bigint = await chain.balance(usdt, sdk.tronToHex(vault))
+    if (value === 0n) return
+    let why = 'przekaźnik nie ma energii'
+    try {
+      const r = await sdk.withdrawTronStealth(p.api, { mode: 'live', stealthKey: key.stealthPrivkey, to, value })
+      if (r.txId) {
+        c.say(`wypłaca ${Number(value) / 1e6} USDT ze skrytki stealth na Tronie`)
+        why = 'wypłata nie weszła do bloku'
+      }
+    } catch (e) {
+      why = `${(e as Error).message} ${(e as { body?: string }).body ?? ''}`
+    }
+    if (attempt > 40) return c.fail('stealth', `Odbiorca nie może wypłacić ${Number(value) / 1e6} USDT ze skrytki stealth na Tronie: ${why}`)
+    await world.clock.sleep(90_000)
   }
 }

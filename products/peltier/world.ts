@@ -30,7 +30,10 @@ export interface Peltier {
   api: string
   built: Built
   sdk: any
+  /** Where people pay. */
   chains: EvmChain[]
+  /** Where money can arrive: the same chains and HyperEVM, which never takes a deposit. */
+  dests: EvmChain[]
   row: Record<number, ChainRow>
   db: Postgres
   merchants: Merchant[]
@@ -43,8 +46,8 @@ export interface Peltier {
   across: Across
 }
 
-const NATIVE: Record<number, { symbol: string; usd: number }> = { 137: { symbol: 'POL', usd: 0.4 }, 143: { symbol: 'MON', usd: 0.03 } }
-const BLOCK_MS: Record<number, number> = { 1: 12_000, 42161: 1_000, 143: 1_000 }
+const NATIVE: Record<number, { symbol: string; usd: number }> = { 137: { symbol: 'POL', usd: 0.4 }, 143: { symbol: 'MON', usd: 0.03 }, 999: { symbol: 'HYPE', usd: 30 } }
+const BLOCK_MS: Record<number, number> = { 1: 12_000, 42161: 1_000, 143: 1_000, 999: 1_000 }
 const OWNER_SLOT = '0xffffffffffffffffffffffffffffffffffffffffffffffffffffffff74873927'
 /** Made-up addresses: the backend takes any token, only USDC and the wrapped coin are pinned. */
 const TOKENS: Record<string, { decimals: number; usd: number; at: Address; pool: boolean; silent?: boolean }> = {
@@ -57,6 +60,17 @@ const TOKENS: Record<string, { decimals: number; usd: number; at: Address; pool:
 export const usdc = (chain: EvmChain): Token => chain.tokens[0]
 export const token = (chain: EvmChain, symbol: string): Token | EvmChain['native'] =>
   symbol === 'NATIVE' ? chain.native : symbol === 'WRAPPED' ? chain.tokens[1] : chain.tokens.find((t) => t.symbol === symbol)!
+
+/** A chain that only receives: USDC, the bridges' contracts, and gas for the account that delivers there. */
+async function startReceiver(world: World, row: ChainRow, b: Built): Promise<EvmChain> {
+  const chain = await EvmChain.start(world, { id: row.chainId, name: row.name, blockMs: BLOCK_MS[row.chainId], native: NATIVE[row.chainId], maxReorg: Math.max(0, Math.min(3, row.confirmationDepth - 2)) })
+  await chain.token({ symbol: 'USDC', name: 'USD Coin', decimals: 6, usd: 1, at: row.usdc })
+  await chain.wrapped(row.wrappedNative)
+  await chain.place({ code: b.code[row.chainId].stealth }, STEALTH_FORWARDER)
+  if (row.venues.cctpTokenMessengerV2) await chain.place(sim.SimTokenMessenger, row.venues.cctpTokenMessengerV2)
+  for (const who of [KEEPER.address, privateKeyToAccount(KEYS.x402).address]) await chain.call('anvil_setBalance', [who, toHex(10n ** 24n)])
+  return chain
+}
 
 async function startChain(world: World, row: ChainRow, b: Built, quiet = false): Promise<EvmChain> {
   const chain = await EvmChain.start(world, { id: row.chainId, name: row.name, blockMs: quiet ? 300_000 : BLOCK_MS[row.chainId], native: NATIVE[row.chainId], maxReorg: Math.max(0, Math.min(3, row.confirmationDepth - 2)) })
@@ -85,22 +99,25 @@ async function startChain(world: World, row: ChainRow, b: Built, quiet = false):
   return chain
 }
 
-export async function startPeltier(world: World, rng: Rng, howMany = 3): Promise<Peltier> {
+export async function startPeltier(world: World, rng: Rng, howMany = 4): Promise<Peltier> {
   const b = built()
-  const all = b.chains.filter((c) => b.code[c.chainId])
+  const all = b.chains.filter((c) => b.code[c.chainId] && !c.destOnly)
   // Base always: the most used one; the others take turns
   const others = all.filter((c) => c.chainId !== 8453).map((c) => [rng.next(), c] as const).sort((x, y) => x[0] - y[0]).map((x) => x[1])
   const needed = [8453, ...parts.flatMap((x) => x.needs ?? [])].map((id) => all.find((c) => c.chainId === id)!)
   const rows = [...new Set([...needed, ...others])].slice(0, howMany)
   // the backend wants every pinned chain to answer; nobody pays on the quiet ones and no workers run there
   const quiet = all.filter((c) => !rows.includes(c))
-  const [chains, silent, db] = await Promise.all([Promise.all(rows.map((r) => startChain(world, r, b))), Promise.all(quiet.map((r) => startChain(world, r, b, true))), Postgres.start(world)])
-  const row = Object.fromEntries(rows.map((r) => [r.chainId, r]))
+  const receivers = b.chains.filter((c) => b.code[c.chainId] && c.destOnly)
+  const [far, chains, silent, db] = await Promise.all([Promise.all(receivers.map((r) => startReceiver(world, r, b))), Promise.all(rows.map((r) => startChain(world, r, b))), Promise.all(quiet.map((r) => startChain(world, r, b, true))), Postgres.start(world)])
+  const dests = [...chains, ...far]
+  const row = Object.fromEntries([...rows, ...receivers].map((r) => [r.chainId, r]))
   // how many bridge deposits nobody takes differs from day to day
   const unfilled = 0.05 + rng.fork('unfilled').next() * 0.35
   world.note(`most: ${Math.round(unfilled * 100)}% przelewów nikt nie obsłuży`)
-  const across = await Across.start(world, { spokes: new Map(chains.map((c) => [c, row[c.id].venues.acrossSpokePool!])), unfilled })
-  await startUniswap(world, { chains: new Map(chains.map((c) => [c, ROUTER])) })
+  const spokes = new Map(dests.map((c) => [c, row[c.id].venues.acrossSpokePool!]))
+  const across = await Across.start(world, { spokes: new Map(spokes), unfilled })
+  await startUniswap(world, { chains: new Map(chains.map((c) => [c, ROUTER])), spokes })
   startPrices(world, chains, Object.fromEntries(rows.map((r) => [r.chainId, r.slugs.defillama])))
 
   const alerts: string[] = []
@@ -117,7 +134,7 @@ export async function startPeltier(world: World, rng: Rng, howMany = 3): Promise
 
   const port = await freePort()
   const api = `http://127.0.0.1:${port}`
-  const p: Peltier = { api, built: b, sdk: await import(b.sdk), chains, row, db, merchants: [], events, alerts, extra: {}, across }
+  const p: Peltier = { api, built: b, sdk: await import(b.sdk), chains, dests, row, db, merchants: [], events, alerts, extra: {}, across }
   const added = await Promise.all(parts.map(async (x) => (await x.start?.(world, rng.fork(x.name), p)) ?? {}))
   const env: Record<string, string> = {
     ...world.gateway.proxyEnv(),
@@ -127,7 +144,7 @@ export async function startPeltier(world: World, rng: Rng, howMany = 3): Promise
     STEALTH_FORWARDER_ADDRESS: STEALTH_FORWARDER, SUBSCRIPTIONS_ADDRESS: SUBSCRIPTIONS, TELEGRAM_BOT_TOKEN: 'sim', TELEGRAM_CHAT_ID: '1',
     HEALTH_INDEXER_CHAINS: rows.map((r) => r.chainId).join(','),
     ...Object.fromEntries(['RELAY', 'ACTIVATION', 'X402', 'CCTP_MINT', 'TRON_STEALTH'].map((k) => [`PUBLIC_${k}_DAILY_LIMIT`, '10000'])),
-    ...Object.fromEntries([...chains, ...silent].map((c) => [`RPC_URL_${c.id}`, c.rpc])),
+    ...Object.fromEntries([...dests, ...silent].map((c) => [`RPC_URL_${c.id}`, c.rpc])),
     ...Object.assign({}, ...added.map((a) => a.env)),
   }
   const program = (name: string, ...args: string[]) => ({ name, command: b.bin, args, env, restart: true, cwd: world.dir })
@@ -154,7 +171,7 @@ export async function openShop(world: World, p: Peltier, rng: Rng, appFeeBps: nu
   const who = (n: string) => privateKeyToAccount(rng.fork(`shop${appFeeBps}${n}`).hex(32)).address
   const { secret_key: sk, publishable_key: pk } = await call('POST', '/v1/merchants', { email: `shop${name}@example.com`, name: 'Sklep' })
   const settlesTo: Merchant['settlesTo'] = {}
-  for (const c of p.chains) {
+  for (const c of p.dests) {
     settlesTo[c.id] = who(`${c.id}`)
     await call('PUT', `/v1/destinations/${c.id}`, { address: settlesTo[c.id] }, sk)
   }

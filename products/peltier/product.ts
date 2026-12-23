@@ -29,7 +29,7 @@ interface Paying {
   leaves: boolean
 }
 const paying = (rng: Rng): Paying => ({
-  from: rng.int(0, 2), to: rng.int(0, 2), usd: rng.amount(12, 20_000) , part: 0.1 + rng.next() * 0.8,
+  from: rng.int(0, 3), to: rng.int(0, 4), usd: rng.amount(12, 20_000) , part: 0.1 + rng.next() * 0.8,
   token: rng.weighted([[6, 'USDC'], [2, 'USDT'], [1, 'DAI'], [1, 'LINK'], [3, 'NATIVE'], [1, 'WRAPPED'], [1, 'OBCY']]),
   how: rng.weighted([[8, HOW[0]], [2, HOW[1]], [3, HOW[2]], [4, HOW[3]], [2, HOW[4]], [2, HOW[5]]]),
   think: rng.amount(3_000, 600_000), pause: rng.amount(1_000, 8 * 3_600_000),
@@ -92,6 +92,7 @@ const known: NonNullable<Product['known']> = [
 
 async function act(c: Case, q: Paying, world: World, p: Peltier, order: Order, asked: number): Promise<void> {
   const from = p.chains[q.from % p.chains.length]
+  c.route(from.name, order.to.chain.name)
   const payer = wallet(c)
   c.track('payer', everywhere(p, 'portfel płacącego', payer.address))
   c.track('recipient', everywhere(p, 'odbiorca', order.to.address))
@@ -129,11 +130,21 @@ async function act(c: Case, q: Paying, world: World, p: Peltier, order: Order, a
 
 await loadParts()
 
+const EVM = ['Ethereum', 'Arbitrum', 'Base', 'Optimism', 'Polygon', 'Monad']
+const DESTS = [...EVM, 'HyperEVM', 'Solana', 'Tron']
+/** Supported Chains in Peltier's docs, and the Bitcoin routes its code has (three of them are not offered yet). */
+const routes = [
+  ...[...EVM, 'Tron', 'Hyperliquid'].flatMap((from) => DESTS.map((to) => [from, to])),
+  ...DESTS.filter((to) => to !== 'Tron').map((to) => ['Solana', to]),
+  ...['Ethereum', 'Arbitrum', 'Polygon', 'Base', 'Optimism', 'Solana'].map((to) => ['Bitcoin', to]),
+].map(([from, to]) => `${from} → ${to}`)
+
 export default {
   name: 'Peltier',
   prepare,
   settleWithin: 36 * 3_600_000,
   known,
+  routes,
   start: (world, rng) => startPeltier(world, rng),
   scenarios: [
     {
@@ -142,7 +153,7 @@ export default {
       plan: (rng) => ({ ...paying(rng), fixed: rng.chance(0.5) }),
       async play(c, q, world, p) {
         const asked = Math.round(q.usd * 100) / 100
-        const to = { chain: p.chains[q.to % p.chains.length], address: wallet(c).address }
+        const to = { chain: p.dests[q.to % p.dests.length], address: wallet(c).address }
         await act(c, q, world, p, { to, ...(q.fixed ? { amount: BigInt(Math.round(asked * 1e6)) } : {}), refundTo: wallet(c).address }, asked)
       },
     },
@@ -155,7 +166,7 @@ export default {
         // a shop of its own: purchases of one shop settle to one address, where their amounts would add up
         let tries = 0
         const shop = await insist(world, 'sklep zakłada konto', () => openShop(world, p, c.rng.fork(`shop${tries}`), [0, 150][q.shop], `${c.id}-${tries++}`))
-        const chain = p.chains[q.to % p.chains.length]
+        const chain = p.dests[q.to % p.dests.length]
         await act(c, q, world, p, { to: { chain, address: shop.settlesTo[chain.id] }, amount: BigInt(Math.round(asked * 1e6)), refundTo: wallet(c).address, shop }, asked)
       },
     },

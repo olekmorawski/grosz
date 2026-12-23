@@ -180,7 +180,7 @@ Kwoty poniżej 1 centa są pomijane jako zaokrąglenia. Stan pieniędzy Grosz cz
 | **Bitcoin** | lekka sieć w pamięci i część API mempool.space | wydawać można tylko z adresów Taproot |
 | **Circle (CCTP)** | poświadczenia przelewów USDC i ich dostarczanie | zachowanie według naszego opisu |
 | **Across** (most) | wycena, wypełnienie po drugiej stronie, zwrot, gdy nikt nie obsłuży | stały wzór na opłatę |
-| **Uniswap** | wycena i zamiana po cenie z symulacji | dodaje niewielki losowy koszt; nie wycenia zamian między sieciami |
+| **Uniswap** | wycena i zamiana po cenie z symulacji | dodaje niewielki losowy koszt; między sieciami przenosi tylko USDC |
 | **DefiLlama** (ceny) | ceny tokenów ustalone na sztywno | ceny się nie zmieniają |
 | **Satora** (zamiana BTC ↔ USDC) | API dostawcy, blokada po stronie EVM, odbiór bitcoinów | zachowanie według naszego opisu |
 | **SunSwap** (Tron) | zamiana TRX na USDT i wycena | tylko ta para |
@@ -356,17 +356,23 @@ node src/cli.ts run products/peltier/product.ts --worlds 1 --payments 10
 
 **Co jest odgrywane**
 
-| Ścieżka | Z jakich sieci płaci klient |
+| Ścieżka | Skąd płaci klient |
 |---|---|
-| **Flow A**: zakup w sklepie | EVM, Solana, Tron, Bitcoin |
-| **Flow B**: prośba o pieniądze | EVM, Solana, Tron, Bitcoin |
-| **Flow C**: link i zwykły przelew do osoby | EVM, Solana; na EVM bez zamiany między sieciami |
-| **Flow D**: zakup na adres stealth | EVM, Solana, Tron, Bitcoin |
-| **Flow E**: prośba na adres stealth | EVM, Solana, Tron, Bitcoin |
+| **Flow A**: zakup w sklepie | EVM, Solana, Tron, Hyperliquid, Bitcoin |
+| **Flow B**: prośba o pieniądze | EVM, Solana, Tron, Hyperliquid, Bitcoin |
+| **Flow C**: link i zwykły przelew do osoby | EVM, Solana, Tron, także z sieci do sieci (między sieciami tylko USDC) |
+| **Flow D**: zakup na adres stealth | EVM, Solana, Tron, Hyperliquid, Bitcoin |
+| **Flow E**: prośba na adres stealth | EVM, Solana, Tron, Hyperliquid, Bitcoin |
 | wpłata z giełdy, portfel, linki płatnicze | EVM |
 | abonamenty i x402 | EVM |
 
-W każdej ścieżce klienci płacą też za mało, za dużo, dwa razy, w częściach, za późno i nie tym tokenem. Nieodegrane: nadpłata z Hyperliquid wracająca przez Circle, linki płatnicze płacone Bitcoinem, stealth z odbiorem na Tronie.
+Pieniądze kończą na sieciach EVM, HyperEVM (tylko odbiera), Solanie albo Tronie. Każdego dnia działa pięć sieci EVM: Base, Arbitrum, HyperEVM i dwie z pozostałych czterech. Wtyczka zna pełną listę 86 tras „skąd → dokąd”, a lista błędów z trybu nocnego pokazuje w części „Trasy”, których nikt nie sprawdził. Scenariusze z „trasa:” w nazwie odgrywają same rzadkie kierunki:
+
+```sh
+node src/cli.ts night products/peltier/product.ts --only trasa: --until 15:00
+```
+
+W każdej ścieżce klienci płacą też za mało, za dużo, dwa razy, w częściach, za późno i nie tym tokenem. Nieodegrane: nadpłata z Hyperliquid wracająca przez Circle, linki płatnicze płacone Bitcoinem, stealth na Solanie płacony z Trona lub Hyperliquid, Flow C z inteligentnego portfela.
 
 Na całą noc wystarczy `npm run noc` (opis w „Na całą noc”). **Nie publikuj list błędów, dopóki poprawki nie są wdrożone.**
 

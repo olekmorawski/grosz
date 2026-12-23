@@ -31,7 +31,8 @@ export default async function play(c: Case, q: ReturnType<typeof plans.wallet>, 
   const { sdk } = p
   const asked = Math.round(q.usd * 100) / 100
   const from = p.chains[q.from % p.chains.length]
-  const to = p.chains[q.to % p.chains.length]
+  const to = p.dests[q.to % p.dests.length]
+  c.route(from.name, to.name)
   const requester = wallet(c).address
   c.track('recipient', everywhere(p, 'proszący o pieniądze', requester))
   // the request: a lost answer means a new one-time address, as in the app
