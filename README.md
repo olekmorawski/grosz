@@ -78,6 +78,27 @@ Powtórz: `grosz replay examples/shop/product.ts runs/readme/blad-1.json`
 
 Pozostałe błędy sklepu: `ignore_late`, `forget_on_restart`, `double_payout`, `says_paid`. To, że Grosz je łapie, sprawdza `test/shop.test.ts`.
 
+## Na całą noc
+
+```sh
+npm run noc
+```
+
+To samo co `node src/cli.ts night products/peltier/product.ts`. Grosz buduje Peltiera z aktualnego kodu, robi krótką próbę i pisze „Możesz iść spać”. Potem puszcza losowe dni aż do 8:00 (inna godzina: `npm run noc -- --until 6:30`).
+
+Rano czeka jeden plik: `runs/noc-<data>-<godzina>/lista.md`. Jest aktualny po każdym dniu, więc nic nie ginie, gdy przerwiesz noc (Ctrl+C) albo komputer padnie. Ma cztery części:
+
+| Część | Co w niej jest |
+|---|---|
+| Potwierdzone | błąd powtórzył się w osobnej próbie; od tego zaczynaj |
+| Niepotwierdzone | zdarzył się, ale nie powtórzył, choć Grosz próbował do trzech razy w różnych dniach |
+| Zawiódł Grosz | kłopoty symulatora, nie produktu |
+| Znane granice | rzeczy zostawione celowo (pole `known` we wtyczce) |
+
+Ten sam błąd u wielu klientów to jeden wpis z liczbą powtórzeń. Ten sam błąd w różnych scenariuszach może mieć kilka wpisów. Każdy wpis ma historię klienta, najkrótszy znaleziony zestaw kłopotów i polecenie, które go powtarza.
+
+Zostaw komputer podłączony do prądu i z otwartą klapą. Grosz sam nie pozwala mu zasnąć, ale zamkniętej klapy nie powstrzyma. Kodu produktu w tym czasie można używać i go zmieniać, bo Grosz pracuje na kopii. Nie zmieniaj tylko plików samego Grosza.
+
 ## Jak czytać raport
 
 | Fragment | Co znaczy |
@@ -263,6 +284,7 @@ Inne usługi podstawiasz tak: `world.gateway.route('nazwa.hosta', (q) => ({ body
 
 ```
 node src/cli.ts run <produkt.ts>
+node src/cli.ts night <produkt.ts>
 node src/cli.ts replay <produkt.ts> <plan.json>
 node src/cli.ts clean
 node src/cli.ts --help
@@ -279,6 +301,7 @@ node src/cli.ts --help
 | `--no-shorten` | | nie szukaj najkrótszej historii błędu |
 | `--keep` | | zostaw wszystkie logi |
 | `--strict` | | znane błędy też dają kod wyjścia `1` |
+| `--until <godzina>` | `8:00` | tylko `night`: do kiedy puszczać dni |
 | `--out <folder>` | `runs` | gdzie zapisywać przebiegi |
 | `-h`, `--help` | | pomoc |
 
@@ -345,8 +368,7 @@ node src/cli.ts run products/peltier/product.ts --worlds 1 --payments 10
 
 W każdej ścieżce klienci płacą też za mało, za dużo, dwa razy, w częściach, za późno i nie tym tokenem. Nieodegrane: nadpłata z Hyperliquid wracająca przez Circle, linki płatnicze płacone Bitcoinem, stealth z odbiorem na Tronie.
 
-Potwierdzone i nienaprawione błędy Peltiera są w `products/peltier/BLEDY.md`. **Nie publikuj tego pliku, dopóki nie są naprawione.**
-
+Na całą noc wystarczy `npm run noc` (opis w „Na całą noc”). **Nie publikuj list błędów, dopóki poprawki nie są wdrożone.**
 
 - `PELTIER_PARTS` wybiera części: `more`, `recurring`, `circle`, `solana`, `tron`, `bitcoin`, `flows`. Bez zmiennej działają wszystkie. Pusta wartość to sam rdzeń EVM. Każdy wybór ma osobną budowę.
 

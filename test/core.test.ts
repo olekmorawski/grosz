@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { type Asset, Case, type Claim, type Role } from '../src/case.ts'
-import type { Clock } from '../src/clock.ts'
+import { type Clock, share } from '../src/clock.ts'
 import { type Breakage, Gateway, type Rule } from '../src/gateway.ts'
 import { makePlan } from '../src/plan.ts'
 import type { Product } from '../src/product.ts'
@@ -208,6 +208,11 @@ describe('gateway breakages', () => {
       g.stop()
     }
   })
+})
+
+test('the clock does not run ahead on a computer that cannot keep up', () => {
+  assert.equal(share(5), 1)
+  assert.equal(share(100), 0.1)
 })
 
 /** Runs a program that waits an hour in its own way and returns how long it says it waited. */

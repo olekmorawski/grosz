@@ -233,8 +233,10 @@ async function throughCheckout(c: Case, q: ReturnType<typeof checkout>, world: W
   void reclaim(c, world, p, order, page)
   c.after(() => checkAlert(c, p, page))
   if (page.id !== found.sessionId) c.fail('x402', 'Strona płatności ma inną sesję niż oferta')
-  const proof = () => gate.ask({ paymentHeader: page.id })
-  if ((await proof()).granted) c.fail('za darmo', 'Bramka wpuściła przed jakąkolwiek płatnością')
+  const proof = () => gate.ask({ paymentHeader: found.proof })
+  // somebody who only saw the session id, in a link or a log
+  const bare = () => gate.ask({ paymentHeader: page.id })
+  if ((await proof()).granted || (await bare()).granted) c.fail('za darmo', 'Bramka wpuściła przed jakąkolwiek płatnością')
 
   await world.clock.sleep(q.think)
   const sum = q.how === 'za mało' ? asked * 0.5 : gross(asked)
@@ -256,12 +258,12 @@ async function throughCheckout(c: Case, q: ReturnType<typeof checkout>, world: W
   }
   if (q.how === 'droższa bramka') {
     const dear = other((asked * 10).toFixed(2), 'drogie')
-    if ((await dear.ask({ paymentHeader: page.id })).granted) c.fail('za darmo', `Sesja za ${gate.price} otworzyła dostęp za ${dear.price}`)
+    if ((await dear.ask({ paymentHeader: page.id })).granted || (await dear.ask({ paymentHeader: found.proof })).granted) c.fail('za darmo', `Sesja za ${gate.price} otworzyła dostęp za ${dear.price}`)
   }
   const paid = outcome === 'succeeded' || outcome === 'overpaid'
-  if (!paid && q.how !== 'za mało' && !world.timeline.some((l) => l.includes('KŁOPOT'))) c.fail('x402', `Pełna płatność skończyła się wynikiem „${outcome}”`)
+  if (!paid && q.how !== 'za mało' && !p.across.untaken.has(page.burner.address.toLowerCase()) && !world.timeline.some((l) => l.includes('KŁOPOT'))) c.fail('x402', `Pełna płatność skończyła się wynikiem „${outcome}”`)
   if (q.how === 'dwa naraz') {
-    const both = await Promise.all([proof(), proof()])
+    const both = await Promise.all([bare(), bare()])
     const n = both.filter((r) => r.granted).length
     if (n !== (paid ? 1 : 0)) c.fail('x402', `Dwa jednoczesne dowody jednej płatności (${outcome}) dały ${n} dostępów`)
     return
@@ -273,11 +275,10 @@ async function throughCheckout(c: Case, q: ReturnType<typeof checkout>, world: W
   if (q.how === 'gubi odpowiedź') {
     c.say('odpowiedź z tokenem ginie, klient prosi jeszcze raz')
     const again = await proof()
-    if (!again.granted) c.fail('zgubiona odpowiedź', `Klient zapłacił ${gate.price} USDC, zgubił jedną odpowiedź i dostaje nową fakturę zamiast dostępu (musiałby płacić drugi raz)`)
-    return
+    if (!again.granted) c.fail('zgubiona odpowiedź', `Klient zapłacił ${gate.price} USDC, zgubił jedną odpowiedź i dostaje nowy rachunek zamiast dostępu (musiałby płacić drugi raz)`)
   }
   if (!(await gate.ask({ paymentHeader: r.token })).granted) c.fail('x402', 'Wydany token dostępu nie działa')
-  if ((await proof()).granted) c.fail('dwa razy', 'Ta sama sesja wydała drugi dostęp')
+  if ((await bare()).granted) c.fail('dwa razy', 'Ta sama sesja wydała drugi dostęp')
 }
 
 const scenario = <P>(name: string, weight: number, plan: (rng: Rng) => P, play: (c: Case, q: P, world: World, p: Peltier) => Promise<void>): Scenario<Peltier> => ({ name, weight, plan, play: (c, q, world, p) => play(c, q as P, world, p) })

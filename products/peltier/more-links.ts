@@ -50,7 +50,13 @@ export default async function play(c: Case, q: ReturnType<typeof plans.link>, wo
     c.track('payer', everywhere(p, 'adres zwrotu', refundTo))
     const link = await insist<any>(world, 'strona linku', () => http(p, 'GET', `/links/${made.slug}`))
     if (link.amount !== (q.fixed ? asked.toFixed(2) : null)) c.fail('link', `Link pokazuje kwotę ${link.amount}, a sklep ustawił ${q.fixed ? asked.toFixed(2) : 'dowolną'}`)
-    const s = await insist<any>(world, 'płatność z linku', () => http(p, 'POST', `/links/${made.slug}/sessions`, {}))
+    const s = await insist<any>(world, 'płatność z linku', () => http(p, 'POST', `/links/${made.slug}/sessions`, {})).catch(async (e: Error) => {
+      // the server was down until the link ran out: a refusal is right then
+      if (!expires || !e.message.includes('410')) throw e
+      c.say('serwer wrócił dopiero po wygaśnięciu linku')
+      await refused('wygasł')
+    })
+    if (!s) return
     const linkShop = { ...shop, pk: link.publishable_key }
     const order = { to: { chain: to, address: shop.settlesTo[to.id] }, ...(q.fixed ? { amount: units(asked) } : {}), shop: linkShop, refundTo }
     const page = await open(c, world, withSession(p, { sessionId: s.session_id, clientSecret: s.client_secret }), order)

@@ -2,6 +2,7 @@
 import { Keypair, PublicKey } from '@solana/web3.js'
 import type { Case, World } from '../../src/index.ts'
 import { ALT_PROGRAM, ATA_PROGRAM, type SolanaChain, TOKEN_2022_PROGRAM, TOKEN_PROGRAM, WSOL_MINT, ata, base58 } from '../../src/chains/solana.ts'
+import { insist } from './customer.ts'
 import type { Peltier } from './world.ts'
 
 const WHIRLPOOL = new PublicKey('whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc')
@@ -103,21 +104,24 @@ export async function qrPage(c: Case, world: World, p: Peltier, q: Qr, picked: s
   }
 
   const account = async (mint: string) => pay.getAccount(rpc, mint)
-  const mints: any[] = []
   const shown = new Map<string, bigint | undefined>()
-  for (const m of picked) {
-    let fixedIn: bigint | undefined
-    if (q.requested && m !== usdc) {
-      const x = await quote({ inputMint: m, outputMint: usdc, amount: q.requested, swapMode: 'ExactOut' })
-      fixedIn = pay.fixedApproval(BigInt(x.inAmount), 100)
+  // a failed setup shows an error and the button again: a person clicks once more
+  await insist(world, 'strona szykuje adres', async () => {
+    const mints: any[] = []
+    for (const m of picked) {
+      let fixedIn: bigint | undefined
+      if (q.requested && m !== usdc) {
+        const x = await quote({ inputMint: m, outputMint: usdc, amount: q.requested, swapMode: 'ExactOut' })
+        fixedIn = pay.fixedApproval(BigInt(x.inAmount), 100)
+      }
+      shown.set(m, m === usdc ? q.requested : fixedIn)
+      if (m === WSOL_MINT.toBase58()) continue
+      const a = await account(m)
+      const policy = pay.mintPolicy(m, a.owner, a.data)
+      mints.push({ mint: m, tokenProgram: policy.tokenProgram, decimals: policy.decimals, amount: m === usdc ? (q.requested ?? U64_MAX) : (fixedIn ?? U64_MAX) })
     }
-    shown.set(m, m === usdc ? q.requested : fixedIn)
-    if (m === WSOL_MINT.toBase58()) continue
-    const a = await account(m)
-    const policy = pay.mintPolicy(m, a.owner, a.data)
-    mints.push({ mint: m, tokenProgram: policy.tokenProgram, decimals: policy.decimals, amount: m === usdc ? (q.requested ?? U64_MAX) : (fixedIn ?? U64_MAX) })
-  }
-  await setup(mints)
+    await setup(mints)
+  })
   for (const [m, amount] of shown) if (m !== usdc) await rateRound(m, amount).catch((e) => c.say(`kurs niepodpisany: ${(e as Error).message.slice(0, 120)}`))
 
   let open = true

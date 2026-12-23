@@ -41,7 +41,7 @@ export class Postgres implements Part {
     const port = await freePort()
     const db = new Postgres(port)
     const args = ['-D', data, '-p', String(port), '-c', 'listen_addresses=127.0.0.1', '-c', 'unix_socket_directories=', '-c', 'fsync=off',
-      '-c', 'full_page_writes=off', '-c', 'synchronous_commit=off', '-c', 'max_connections=200', '-c', 'shared_buffers=32MB', '-c', 'autovacuum=off']
+      '-c', 'full_page_writes=off', '-c', 'max_connections=200', '-c', 'shared_buffers=32MB', '-c', 'autovacuum=off']
     db.program = await world.run({ name: 'postgres', command: tool('postgres'), args, stopSignal: 'SIGQUIT' /* as sudden, but it gives its shared memory back */, ready: async () => db.query('select 1', 'postgres') === '1' }, { breakable: false })
     db.query('create database sim', 'postgres')
     return world.add(db)

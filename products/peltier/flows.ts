@@ -122,16 +122,19 @@ async function request(c: Case, q: Requested, world: World, p: Peltier, source: 
   const read = status(world, p, made.id)
   c.say(`Flow B: prosi o ${fixed ? `${asked} USDC` : 'dowolną kwotę'} w sieci ${to.name}${valid ? ', ważne godzinę' : ''}, podpisuje i zamyka stronę (sesja ${made.id})`)
   let sent = 0
+  let payment: (() => Promise<string>) | undefined
   c.claim = async () => {
     const claim = claimOf(await read())
+    // the Tron payer has a payment of their own; when that one is sent back, the request rightly stays open for the next try
+    if (claim === 'open' && payment && claimOf(await payment()) === 'returned') return 'returned'
     // a link that ran out is "expired" and not a failure of anything while nobody has paid
     if (claim === 'failed' && sent === 0) return 'returned'
     // a payment that cannot be settled goes back to a proven sender, from an unproven one to the recipient; the page says so
     return claim === 'returned' && (await c.count()).recipient > 0 ? 'paid' : claim
   }
   c.after(() => checkAlert(c, p, made as never))
-  const lost = (q.late ?? 0) > 25 * 3_600_000
-  if (lost) c.say('płacący trzyma stary adres i płaci ponad dobę po terminie')
+  const veryLate = (q.late ?? 0) > 25 * 3_600_000
+  if (veryLate) c.say('płacący trzyma stary adres i płaci ponad dobę po terminie')
 
   if (source === 'tron') {
     const payer = tronPayer(c, p)
@@ -149,7 +152,8 @@ async function request(c: Case, q: Requested, world: World, p: Peltier, source: 
     })
     const s = await insist<any>(world, 'adres Tron dla prośby', () =>
       sdk.createTronSession(p.api, { mode: 'live', destinationAddress: v.destinationAddress, refundAddress: payer.address, amount: v.amount, floorSigner: floor.floorSigner, asset: 'usdt', destinationChainId: v.destinationChainId, paysRequestId: made.id }))
-    await tronPay(c, world, p, payer, s, asked, status(world, p, s.id), q.think)
+    payment = status(world, p, s.id)
+    await tronPay(c, world, p, payer, s, asked, payment, q.think)
     sent = asked
     c.due = asked
     return
@@ -157,7 +161,8 @@ async function request(c: Case, q: Requested, world: World, p: Peltier, source: 
 
   await world.clock.sleep(q.late ?? q.think)
   const unpriced = q.how === 'token bez ceny' && source === 'qr'
-  const symbol = unpriced ? 'OBCY' : source === 'qr' ? q.token : 'USDC'
+  // after a day only the daily scan sees the money: the native coin, USDC and the tokens used most, which USDT may not be here
+  const symbol = unpriced ? 'OBCY' : source === 'qr' && !(veryLate && q.token === 'USDT') ? q.token : 'USDC'
   const full = fixed ? (source === 'hl' ? Number(sdk.usdcNeed(units(asked), 0n, from !== to)) / 1e6 : gross(asked)) : asked
   const under = q.how === 'za mało' && fixed
   const first = under ? Math.round(full * q.part * 100) / 100 : q.how === 'za dużo' ? full * (1.1 + q.part) : full
@@ -169,7 +174,7 @@ async function request(c: Case, q: Requested, world: World, p: Peltier, source: 
   const cost = costs(sent, { crossChain: from !== to, swaps: symbol !== 'USDC' })
   c.mayCost += cost
   const net = first - costs(first, { crossChain: from !== to, swaps: symbol !== 'USDC' })
-  c.due = unpriced || lost ? 0 : fixed ? Math.max(0, Math.min(asked, under ? net : asked)) : net
+  c.due = unpriced ? 0 : fixed ? Math.max(0, Math.min(asked, under ? net : asked)) : net
   if (unpriced) {
     // flow-b: without a fair price settlement is retried for up to an hour, then the payment is refunded
     await world.clock.sleep(3 * 3_600_000)
@@ -221,8 +226,9 @@ async function stealthRequest(c: Case, q: ReturnType<typeof asking>, world: Worl
   let withdrawn = false
   c.claim = async () => {
     const claim = claimOf(await read())
-    // a refund of a stealth request goes to the stealth address by design: the recipient gets it, on the paying chain
-    return !withdrawn && claim !== 'open' ? 'open' : claim === 'returned' && source !== 'tron' ? 'paid' : claim
+    if (!withdrawn && claim !== 'open') return 'open'
+    // a refund goes back to a proven sender, from an unproven one to the stealth address, which is the recipient's
+    return claim === 'returned' && (await c.count()).recipient > 0 ? 'paid' : claim
   }
 
   let sent = asked

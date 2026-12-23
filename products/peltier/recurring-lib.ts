@@ -8,7 +8,7 @@ export function apiFor(c: Case, world: World, p: Peltier): { url: string; host: 
     const headers = Object.fromEntries(['content-type', 'authorization'].flatMap((h) => (q.headers[h] ? [[h, String(q.headers[h])]] : [])))
     const r = await fetch(`${p.api}${q.path}`, { method: q.method, headers, ...(q.body ? { body: q.body } : {}) })
     return { status: r.status, body: await r.text() }
-  })
+  }, { patient: true })
   return { url: world.gateway.url(host), host }
 }
 

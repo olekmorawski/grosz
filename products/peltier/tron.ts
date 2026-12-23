@@ -73,7 +73,10 @@ async function payTron(c: Case, world: World, p: Peltier, from: Payer, to: strin
       break
     } catch (e) {
       const m = (e as Error).message
-      if (/CONTRACT_VALIDATE/.test(m)) return c.say(`portfel nie może wysłać: ${m}`), 0n
+      if (/CONTRACT_VALIDATE/.test(m)) {
+        c.paid(asset, amount, 'portfel nie może wysłać, zostaje w nim') // e.g. TRX to a vault that is a contract by now; the payer's own money, so the books still balance
+        return 0n
+      }
       if (!/expired/.test(m)) throw e
       c.say('przelew wygasł, zanim wszedł do bloku; wysyła jeszcze raz')
     }
@@ -193,7 +196,9 @@ function promise(c: Case, q: Paying, sent: bigint, due: bigint, recipient: Accou
   const usd = Number(sent) / 1e6
   c.mayCost = 8 + usd * (hops ? 0.0105 : 0.0095) + (hops ? 0.15 : 0.05)
   if (!q.fixed) return
-  c.due = sent >= due && q.how !== 'późno' ? q.usd : 0
+  // a first part is paid out net of fees as an underpayment; the rest then comes back to the payer
+  const first = q.how === 'w dwóch częściach' ? Math.max(0, (Number(due) / 1e6) * q.part * 0.98 - 9) : q.usd
+  c.due = sent >= due && q.how !== 'późno' ? Math.min(q.usd, first) : 0
   noSurplus(c, q.usd, recipient)
 }
 

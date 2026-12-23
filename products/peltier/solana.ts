@@ -317,10 +317,11 @@ async function fromSolana(c: Case, q: Paying, world: World, p: Peltier): Promise
   const burner = q.qr ? key32(c) : undefined
   const guard: Record<string, string> = auth ? { authorization: `Bearer ${auth.publishableKey}`, 'x-client-secret': auth.clientSecret } : {}
   const body = { refund_address: refundAddress, max_slippage_bps: 100, ...(burner ? { burner: burner.publicKey.toBase58() } : {}) }
+  const fixedAmount = q.open ? {} : { amount: String(asked) }
   const session: any = await insist(world, 'otwarcie płatności', () =>
     sessionId
       ? call(p, 'POST', `/sessions/${sessionId}/solana-burner`, { dest_chain_id: destId, ...body }, guard)
-      : call(p, 'POST', '/sessions/solana', { destination_address: destinationAddress, destination_chain: destId, ...body })).catch((e: Error) => {
+      : call(p, 'POST', '/sessions/solana', { destination_address: destinationAddress, destination_chain: destId, ...fixedAmount, ...body })).catch((e: Error) => {
     // the answer to the first attach was lost: the checkout already has an address the page never saw. Nothing was paid.
     if (!e.message.includes('already has a deposit address')) throw e
     c.say('sklep nie da się już opłacić z Solany (odpowiedź z adresem zginęła), klient rezygnuje')
@@ -364,7 +365,12 @@ async function fromSolana(c: Case, q: Paying, world: World, p: Peltier): Promise
   const send = async (usdcUnits: bigint, how = 'płaci') => {
     let amount = usdcUnits
     if (q.token !== 'USDC') {
-      const quote = await pay.jupiterQuoter()({ inputMint: pay.inputMintOf(inputMint), outputMint: USDC.toBase58(), amount: usdcUnits, swapMode: 'ExactOut' })
+      // no quote while the swap service is down: the page offers the token again once there is one
+      const quote = await insist<any>(world, 'wycena tokena', async () => {
+        const got = await pay.jupiterQuoter()({ inputMint: pay.inputMintOf(inputMint), outputMint: USDC.toBase58(), amount: usdcUnits, swapMode: 'ExactOut' })
+        if (!got) throw new Error('brak wyceny')
+        return got
+      })
       amount = pay.fixedApproval(BigInt(quote.inAmount), 100)
     }
     chain.give(asset, wallet.publicKey, amount)
@@ -415,7 +421,22 @@ async function fromSolana(c: Case, q: Paying, world: World, p: Peltier): Promise
 
   // 0.8% platform fee, 0.1% the router; then either the setup of the recipient's USDC account or CCTP (0.1% at most)
   c.mayCost = sent * ((q.token === 'USDC' ? 0.008 : 0.01) + (to ? 0.001 : 0)) + (to ? 0 : 0.51) + 0.02 + (q.qr && q.token === 'SOL' ? 0.01 : 0)
-  if (shopFlow && q.how !== 'za mało') c.due = Number(asked) / 1e6
+  // Peltier opens the accounts of the tokens picked on the page; for any other one the payer's wallet does (0.00204 SOL)
+  // the same for a second payment to an address whose account was closed after the first
+  if (q.other || q.how === 'dwa razy') c.mayCost += 0.31
+  // the payer's own USDC account, opened out of the excess that comes back to it
+  if (q.token !== 'USDC') c.mayCost += 0.51
+  if (!q.open && q.how !== 'za mało') c.due = Number(asked) / 1e6
+  if (!q.open) c.after(async () => {
+    // what stays with the recipient: an excess too small to open that account, and Circle taking less than its limit
+    const most = Number(asked) / 1e6 + 1.02 + (to ? Number(asked) * 0.0015e-6 : 0)
+    const got = (await c.count()).recipient
+    if (got > most) c.fail('nadwyżka', `Odbiorca prosił o ${(Number(asked) / 1e6).toFixed(2)}, a dostał ${got.toFixed(2)}: nadwyżka nie wróciła do płacącego`)
+  })
+  // the exact price, the page left open, nothing broken: money that comes back a day later is a payment that does not work
+  if (q.how === 'dokładnie' && !q.leaves && !q.other) c.after(async () => {
+    if (!world.timeline.some((l) => l.includes('KŁOPOT')) && (await status()).status === 'bounced') c.fail('zwrot bez powodu', `Dobra płatność w ${q.token} wróciła do płacącego, choć nic się nie zepsuło`)
+  })
   if (q.flow === 'A') checkShop(c, p, id, q.how)
   if (sol) await sol.withdraw(announcement, status, Number(asked) / 1e6)
 }

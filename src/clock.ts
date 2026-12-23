@@ -18,6 +18,11 @@ export function clockLibrary(): string {
   return lib
 }
 
+const STEP = 5
+/** How much of a jump to make when a wait of `STEP` ms took `late` ms: on a computer that has no time for this program,
+ *  the product's own programs are as slow, and the clock must not run ahead of their work. */
+export const share = (late: number): number => Math.min(1, (2 * STEP) / Math.max(late, 1))
+
 /**
  * The time of one simulated world. Child processes started with `env()` read the same clock, so a 24 h wait takes
  * seconds. Time runs `speed` times faster than real time and never jumps while `busy()`: a request that is on its way must
@@ -83,11 +88,13 @@ export class Clock {
   private async run(): Promise<void> {
     let last = Date.now()
     while (this.running) {
-      await new Promise((r) => setTimeout(r, 5))
+      const asked = Date.now()
+      await new Promise((r) => setTimeout(r, STEP))
+      const late = Date.now() - asked
       const real = Date.now() - last
       last = Date.now()
       this.slept ||= real > 20_000
-      if (this.speed > 1 && !this.busy() && !this.held) this.jump(Math.min(real * (this.speed - 1), this.maxJumpMs))
+      if (this.speed > 1 && !this.busy() && !this.held) this.jump(Math.min(real * (this.speed - 1), this.maxJumpMs) * share(late))
       const now = this.now()
       await Promise.all(this.ticks.map((f) => f(now)))
       const due = this.waiters.filter((w) => w.at <= now)

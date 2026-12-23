@@ -49,6 +49,7 @@ export class Gateway {
   inFlight = 0
   requests = 0
   private readonly upstreams = new Map<string, Handler | string>()
+  private readonly patient = new Set<string>()
   private readonly rules = new Set<Rule>()
   private readonly agent = new http.Agent({ keepAlive: true, maxSockets: 64 })
   private readonly server: http.Server
@@ -76,9 +77,13 @@ export class Gateway {
     this.server.close()
   }
 
-  /** `to`: a base URL to forward to, or a function that answers. */
-  route(host: string, to: Handler | string): void {
+  /**
+   * `to`: a base URL to forward to, or a function that answers. `patient`: its answer may take minutes of simulated time
+   * (the product's own API waiting for a block), so time does not stand still for it.
+   */
+  route(host: string, to: Handler | string, options: { patient?: boolean } = {}): void {
     this.upstreams.set(host, to)
+    if (options.patient) this.patient.add(host)
   }
 
   hosts(): string[] {
@@ -125,7 +130,8 @@ export class Gateway {
     if (rule?.how === 'error') return void res.writeHead(503).end('service unavailable')
     if (rule?.how === 'garbage') return void res.writeHead(200, { 'content-type': 'text/html' }).end('<html>Just a moment...</html>')
     if (rule?.how === 'slow') await this.clock.sleep(5_000 + rule.random() * 40_000)
-    this.inFlight++
+    const counts = this.patient.has(host) ? 0 : 1
+    this.inFlight += counts
     try {
       const said = typeof upstream === 'string' ? upstream : await upstream({ host, method: req.method ?? 'GET', path, headers: req.headers, body, json: () => JSON.parse(body) })
       const reply = typeof said === 'string' ? await this.forward(said, req, path, body) : said
@@ -138,7 +144,7 @@ export class Gateway {
     } catch (e) {
       res.writeHead(502).end(`grosz: ${host}: ${(e as Error).message}`)
     } finally {
-      this.inFlight--
+      this.inFlight -= counts
     }
   }
 

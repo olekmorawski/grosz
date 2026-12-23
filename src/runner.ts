@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { availableParallelism, freemem, totalmem } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { Finding } from './case.ts'
+import { type Finding, kind } from './case.ts'
 import { type Plan, type PlanOptions, makePlan } from './plan.ts'
 import type { Product } from './product.ts'
 import { World, type WorldResult } from './world.ts'
@@ -117,18 +117,18 @@ export async function run(file: string, product: Product, o: RunOptions): Promis
 }
 
 /** Nothing stays after a clean world; after a failed one, the plan, the result and the logs do. */
-function tidy(dir: string, failed: boolean): void {
+export function tidy(dir: string, failed: boolean): void {
   if (!failed) return rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
   for (const heavy of ['postgres', 'clock']) if (existsSync(join(dir, heavy))) rmSync(join(dir, heavy), { recursive: true, force: true, maxRetries: 5 })
 }
 
-export const same = (a: Finding, b: Finding): boolean => a.rule === b.rule && a.scenario === b.scenario
+export const same = (a: Finding, b: Finding): boolean => kind(a) === kind(b)
 
 /**
  * Finds a shorter day that ends in the same failure: first only the unlucky customer, then fewer and fewer troubles.
- * Every try is a whole world, so it stops after `tries` of them.
+ * Every try is a whole world, so it stops after `tries` of them, and after `until` it only checks that the failure repeats.
  */
-export async function shorten(file: string, f: Failure, finding: Finding, width: number, tries = 24): Promise<{ plan: Plan; result: WorldResult; sure: boolean }> {
+export async function shorten(file: string, f: Failure, finding: Finding, width: number, { tries = 24, until = Infinity } = {}): Promise<{ plan: Plan; result: WorldResult; sure: boolean }> {
   let left = tries
   const dir = (n: number) => join(f.dir, `short-${n}`)
   const attempt = async (plan: Plan): Promise<WorldResult | undefined> => {
@@ -139,7 +139,12 @@ export async function shorten(file: string, f: Failure, finding: Finding, width:
     return r.findings.some((x) => same(x, finding)) ? r : undefined
   }
   const firstOf = async (plans: Plan[]): Promise<{ plan: Plan; result: WorldResult } | undefined> => {
-    const rs = await pool(plans.map((plan) => async () => ({ plan, result: await attempt(plan) })), width)
+    let found = false
+    const rs = await pool(plans.map((plan) => async () => {
+      const result = found ? undefined : await attempt(plan)
+      found ||= result !== undefined
+      return { plan, result }
+    }), width)
     return rs.find((r): r is { plan: Plan; result: WorldResult } => r.result !== undefined)
   }
   const only = f.plan.cases.filter((c) => c.id === finding.case)
@@ -148,9 +153,11 @@ export async function shorten(file: string, f: Failure, finding: Finding, width:
     if (b) best = { ...b, sure: true }
     return b !== undefined
   }
-  if (only.length && !better(await firstOf([{ ...f.plan, cases: only, troubles: [] }, { ...f.plan, cases: only }]))) better(await firstOf([f.plan]))
+  const alone = only.length ? await firstOf([{ ...f.plan, cases: only, troubles: [] }, { ...f.plan, cases: only }]) : undefined
+  // a race may need more than one go
+  if (!better(alone) && !better(await firstOf([f.plan, f.plan, f.plan]))) return best
   let pieces = 2
-  while (best.plan.troubles.length && left > 0) {
+  while (best.plan.troubles.length && left > 0 && Date.now() < until) {
     const t = best.plan.troubles
     const size = Math.ceil(t.length / pieces)
     const cuts = Array.from({ length: Math.ceil(t.length / size) }, (_, i) => ({ ...best.plan, troubles: t.filter((_, j) => j < i * size || j >= (i + 1) * size) }))

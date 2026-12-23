@@ -33,6 +33,17 @@ export interface Finding {
   story?: string[]
 }
 
+/** What went wrong without the amounts, coins, addresses and times of that day: one bug gives the same words every time. */
+export function kind({ rule, scenario, text }: Finding): string {
+  const words = text
+    .replace(/[\d.e+-]+ \S+ \([^()]*\)/g, '#') // an amount as `show` writes it
+    .replace(/\b[\w-]{20,}\b/g, '@') // addresses, hashes, session ids
+    .replace(/(\d+ (h|min|s)\b ?)+/g, '# ')
+    .replace(/-?\$?\d+(\.\d+)?/g, '#')
+    .replace(/#(, #)+/g, '#')
+  return [rule, scenario, ...new Set(words.split(/[;:] | \((?=wpłacono)/))].join('|')
+}
+
 export const usd = (h: Holding): number => (Number(h.amount) / 10 ** h.asset.decimals) * h.asset.usd
 export const money = (n: number): string => `${n < 0 ? '-' : ''}$${Math.abs(n).toFixed(Math.abs(n) < 0.01 && n !== 0 ? 6 : 2)}`
 export const show = (h: Holding): string => `${Number(h.amount) / 10 ** h.asset.decimals} ${h.asset.symbol} (${h.asset.chain})`

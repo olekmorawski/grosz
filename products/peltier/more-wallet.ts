@@ -1,6 +1,7 @@
 // A payment request paid from a connected wallet, in the order of the /p2p page: the requester creates and signs the
 // request, the payer's wallet has the burner activated (gasless for them) and calls pay() on it.
 import type { Address, Hex } from 'viem'
+import type { Asset } from '../../src/case.ts'
 import type { EvmChain } from '../../src/chains/evm.ts'
 import type { Case, World } from '../../src/index.ts'
 import { type Wallet, claimOf, everywhere, insist, send, wallet } from './customer.ts'
@@ -45,7 +46,11 @@ export default async function play(c: Case, q: ReturnType<typeof plans.wallet>, 
   })
   c.say(`prosi o ${q.fixed ? `${asked} USDC` : 'dowolną kwotę'} w sieci ${to.name} (sesja ${made.id})`)
   const status = () => insist<any>(world, 'stan płatności', () => sdk.getSession(p.api, made.id))
-  c.claim = async () => claimOf((await status()).status)
+  c.claim = async () => {
+    const s = await status()
+    // a payment that failed goes to the requester when the sender is not proven, and the page names that address
+    return s.status === 'bounced' && s.refundAddress?.toLowerCase() === requester.toLowerCase() ? 'paid' : claimOf(s.status)
+  }
   await world.clock.sleep(q.think)
 
   // the amounts the page itself would ask the wallet for
@@ -53,6 +58,11 @@ export default async function play(c: Case, q: ReturnType<typeof plans.wallet>, 
   let sent = 0
   let native = false
   const pay = async (who: Wallet, amount: bigint, how: string): Promise<void> => {
+    // whether it left the wallet or not, it is the payer's own money: the books balance either way
+    const unsure = (asset: Asset, n: bigint) => (e: unknown): never => {
+      c.paid(asset, n, 'próbuje zapłacić z portfela')
+      throw e
+    }
     const wp = provider(from, who)
     await insist(world, 'aktywacja adresu', () => sdk.activateBurner(p.api, made.id, from.id))
     await sdk.waitForDelegation(wp, made.burner, { pollMs: 200, timeoutMs: 60_000 })
@@ -62,13 +72,13 @@ export default async function play(c: Case, q: ReturnType<typeof plans.wallet>, 
     if (plan?.kind === 'twap') {
       native = true
       await from.give(from.native, who.address, plan.value)
-      hash = await sdk.sendRequestPayment(wp, who.address, from.id, made.burner, 'native', plan.value)
+      hash = await sdk.sendRequestPayment(wp, who.address, from.id, made.burner, 'native', plan.value).catch(unsure(from.native, plan.value))
       c.paid(from.native, plan.value, how)
       sent += (Number(plan.value) / 1e18) * from.native.usd
     } else {
       const usdc = token(from, 'USDC')
       await from.give(usdc, who.address, amount)
-      hash = await sdk.sendRequestPayment(wp, who.address, from.id, made.burner, 'usdc', amount)
+      hash = await sdk.sendRequestPayment(wp, who.address, from.id, made.burner, 'usdc', amount).catch(unsure(usdc, amount))
       c.paid(usdc as never, amount, how)
       sent += Number(amount) / 1e6
     }

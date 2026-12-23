@@ -37,6 +37,8 @@ export class Across implements Part {
   private readonly rng: Rng
   private readonly byTx = new Map<string, Transfer>()
   private readonly chains: AcrossChain[]
+  /** Depositors (lower case) whose transfer no relayer took: their payment fails through nobody's fault. */
+  readonly untaken = new Set<string>()
   private off = 0
   private stopped = false
 
@@ -97,6 +99,7 @@ export class Across implements Part {
       t.deadline = Number(d.args.fillDeadline)
       const to = this.chains.find((c) => c.id === Number(d.args.destinationChainId))
       const wanted = to && !r.chance(this.o.unfilled ?? 0.05)
+      if (!wanted) this.untaken.add(`0x${d.args.depositor.slice(-40)}`.toLowerCase())
       while (wanted && !this.stopped && clock.now() / 1000 < t.deadline - 60) {
         if (this.off) {
           await clock.sleep(5_000)

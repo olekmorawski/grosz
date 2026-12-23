@@ -75,11 +75,18 @@ function watchLate(c: Case, world: World, page: Checkout): void {
   })
 }
 
+const sentByAStranger = (story?: string[]) => !!story?.some((l) => l.includes('ktoś obcy wysyła ten sam podpis na łańcuch, zanim zrobi to Peltier'))
+
 const known: NonNullable<Product['known']> = [
   {
-    rule: 'utknęło',
-    text: 'Wpłata ponad 24 h po terminie zostaje na adresie prośby (decyzja właściciela, nie błąd)',
-    match: (f) => !!f.story?.some((l) => l.includes('płaci ponad dobę po terminie')) && f.text.includes(' na: jednorazowy adres prośby ') && !f.text.includes('; '),
+    rule: 'zapłacił i nie dostał',
+    text: 'x402: obcy wysłał podpis do sieci, zanim Peltier zobaczył płatność. Dostęp nie jest wydawany, bo płacącego nie da się wtedy odróżnić od kogoś, kto skopiował podpis z sieci',
+    match: (f) => sentByAStranger(f.story),
+  },
+  {
+    rule: 'nieprawda',
+    text: 'x402: ta sama granica, stan „nieudane” przy pieniądzach u sklepu',
+    match: (f) => sentByAStranger(f.story) && f.text.startsWith('Produkt mówi „nieudane”'),
   },
 ]
 

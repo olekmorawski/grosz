@@ -471,9 +471,10 @@ export class TronChain implements Part {
   private async broadcast(hex: string): Promise<{ txid: string; code: string; message?: string }> {
     const { tx, signedBy } = await decodeSigned(hex)
     const no = (code: string, message: string) => ({ txid: tx.id, code, message })
-    if (this.included.has(tx.id) || this.mempool.some((t) => t.id === tx.id)) return no('DUP_TRANSACTION_ERROR', 'Dup transaction.')
     if (signedBy !== tx.owner) return no('SIGERROR', 'Validate signature error: signature does not match the owner')
     return this.locked(async () => {
+      // asked under the lock: while a block is being made its transactions are in neither place
+      if (this.included.has(tx.id) || this.mempool.some((t) => t.id === tx.id)) return no('DUP_TRANSACTION_ERROR', 'Dup transaction.')
       if (tx.expiration <= this.head.ms || tx.expiration > this.head.ms + 86_400_000) return no('TRANSACTION_EXPIRATION_ERROR', 'Transaction expired')
       if (!this.blocks.some((b) => toHex(b.number % 65_536, { size: 2 }) === tx.refBytes && b.id.slice(18, 34) === tx.refHash.slice(2))) return no('TAPOS_ERROR', 'Tapos check error.')
       const why = await this.refusal(tx)
@@ -508,7 +509,8 @@ export class TronChain implements Part {
     const until = this.world.clock.now() + 3_600_000
     for (;;) {
       const r = this.included.get(id)
-      if (r) {
+      // a failure is final only in a solidified block: after a reorganisation the same transaction may succeed
+      if (r && (r.result === 'SUCCESS' || r.block <= this.solid.number)) {
         if (r.result !== 'SUCCESS') throw new Error(`transaction ${id} failed on ${this.name}: ${r.result}`)
         return {
           status: 'success', transactionHash: id as Hex, logs: r.logs.map((l) => ({ ...l, transactionHash: id as Hex })),

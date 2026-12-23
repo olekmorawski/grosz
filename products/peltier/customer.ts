@@ -15,7 +15,7 @@ export function everywhere(p: Peltier, label: string, address: Address): Account
 
 /** A person tries again when the shop's server does not answer. */
 export async function insist<T>(world: World, what: string, f: () => Promise<T>): Promise<T> {
-  const until = world.clock.now() + 1_800_000
+  const until = world.clock.now() + 10_800_000
   for (;;) {
     try {
       return await f()
@@ -59,11 +59,7 @@ export async function open(c: Case, world: World, p: Peltier, o: Order): Promise
   if (o.shop) {
     const s = await insist<any>(world, 'sklep tworzy płatność', () => sdk.createPaymentSession(p.api, o.shop!.sk, { amount: o.amount!, order_id: c.id }))
     auth = { publishableKey: o.shop.pk, clientSecret: s.clientSecret }
-    session = await insist(world, 'otwarcie płatności', () => sdk.registerBurnerToSession(p.api, s.sessionId, { burnerAddress: burner.address, signedAuths: burner.signedAuths, standingRefund, destinationChainId: o.to.chain.id }, auth).catch((e: { status?: number }) => {
-      // the session is brand new, so "already has an address" can only mean our own registration whose answer got lost
-      if (e.status !== 409) throw e
-      return { id: s.sessionId }
-    }))
+    session = await insist(world, 'otwarcie płatności', () => sdk.registerBurnerToSession(p.api, s.sessionId, { burnerAddress: burner.address, signedAuths: burner.signedAuths, standingRefund, destinationChainId: o.to.chain.id }, auth))
   } else {
     session = await insist(world, 'otwarcie płatności', () =>
       sdk.registerSession(p.api, { burnerAddress: burner.address, signedAuths: burner.signedAuths, destinationAddress: o.to.address, destinationChainId: o.to.chain.id, standingRefund, ...(o.amount ? { amount: String(o.amount) } : {}) }))

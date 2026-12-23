@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { Finding } from './case.ts'
+import { nextTime, night } from './night.ts'
 import { cacheDir } from './paths.ts'
 import type { Plan } from './plan.ts'
 import type { Product } from './product.ts'
@@ -22,6 +23,8 @@ const HELP = `grosz: symulator płatności krypto
       --keep                     zostaw wszystkie logi
       --out runs                 gdzie zapisywać przebiegi
       --strict                   znane błędy też dają kod wyjścia 1
+  grosz night <produkt.ts>    losowe dni aż do rana, jedna lista błędów, każdy od razu sprawdzony drugi raz
+      --until 8:00               do której godziny (działają też --payments, --parallel, --only, --seed, --out)
   grosz replay <produkt.ts> <plan.json>    powtórz zapisany dzień
   grosz clean                              usuń zbudowane rzeczy i stare przebiegi
 `
@@ -31,7 +34,7 @@ const { values: v, positionals: [command, file, ...rest] } = parseArgs({
   allowNegative: true,
   options: {
     worlds: { type: 'string', default: '8' }, payments: { type: 'string', default: '60' }, trouble: { type: 'string', default: '1' },
-    only: { type: 'string' }, seed: { type: 'string' }, parallel: { type: 'string' }, shorten: { type: 'boolean', default: true },
+    until: { type: 'string', default: '8:00' }, only: { type: 'string' }, seed: { type: 'string' }, parallel: { type: 'string' }, shorten: { type: 'boolean', default: true },
     keep: { type: 'boolean', default: false }, strict: { type: 'boolean', default: false }, out: { type: 'string', default: 'runs' }, help: { type: 'boolean', short: 'h' },
   },
 })
@@ -43,6 +46,15 @@ if (command === '_world') {
   process.send!(result)
 } else if (command === 'run' && file) {
   await main(file)
+} else if (command === 'night' && file) {
+  const until = nextTime(v.until)
+  const seed = v.seed ?? `noc-${new Date().toLocaleString('sv').slice(0, 16).replace(/[ :]/g, '-')}`
+  const parallel = Number(v.parallel ?? 2 * comfortable()) // nobody needs the computer meanwhile
+  const product = await loadProduct(file)
+  console.log(`${product.name}: dni po ${v.payments} płatności do ${new Date(until).toLocaleString('pl-PL')}, ${parallel} naraz. Najpierw budowa i krótka próba, poczekaj na jej wynik.`)
+  const { list, sure } = await night(file, product, { until, seed, parallel, out: join(resolve(v.out), seed), payments: Number(v.payments), only: v.only })
+  console.log(`\nKoniec. Potwierdzone błędy: ${sure}. Lista: ${list}`)
+  process.exitCode = sure ? 1 : 0
 } else if (command === 'replay' && file && rest[0]) {
   const product = await loadProduct(file)
   await product.prepare?.()

@@ -281,10 +281,14 @@ async function play(c: Case, q: Paying, world: World, p: Peltier, story: Story):
     return { tx, amount, coins, has: amount + fee }
   }
   const arrived = async (s: Awaited<ReturnType<typeof send>>) => {
-    if (!(await btc.landed(s.tx, 2 * 86_400_000))) return c.say('jego transakcja nigdy nie weszła do bloku')
-    c.paid(btc.asset, s.amount, 'w bloku:')
-    paid += s.amount
-    cost()
+    const book = (how: string) => {
+      c.paid(btc.asset, s.amount, how)
+      paid += s.amount
+      cost()
+    }
+    if (await btc.landed(s.tx, 2 * 86_400_000)) return book('w bloku:')
+    c.say('jego transakcja od dwóch dni nie wchodzi do bloku')
+    void btc.landed(s.tx, 30 * 86_400_000).then((late) => late && book('w bloku, bardzo późno:'))
   }
 
   await world.clock.sleep(q.how === 'późno' ? 1_800_000 + q.pause : q.think)
