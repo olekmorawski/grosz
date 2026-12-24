@@ -214,6 +214,22 @@ const roomStories = [
     c.say('pyta o cenę, nie wchodząc do kolejki (aplikacja chowa przycisk)')
     if (await me.plan(e, 1).catch(() => null)) c.fail('poczekalnia', 'Serwer podaje cenę komuś spoza kolejki')
   }),
+  story('poczekalnia: tłum przychodzi długo po starcie', 2, (r) => ({ rail: r.pick(RAILS), quiet: r.int(2, 40) }), async (c, p, w, shop) => {
+    const e = await shop.event({ price: 30, supply: 50 })
+    await openRoom(w, shop, e, 5)
+    c.say(`${p.quiet} minut po starcie nikt nie przychodzi`)
+    await w.clock.sleep(p.quiet * MINUTE)
+    const [me, late] = [await someone(c, w, shop), await someone(c, w, shop, '-spóźniony')]
+    const paid = await payOnce(me, e, 1, p.rail)
+    // one place: while it is taken, the next person has to queue
+    const { body } = await late.ask(`/api/waiting-room/${e.id}/status`)
+    const place = await shop.db.collection('waitingroom_entries').findOne({ eventId: e.id, status: 'admitted' })
+    if (place && place.accessExpiresAt.getTime() > w.clock.now() + MINUTE && body.phase !== 'queue_active') c.fail('poczekalnia', `Miejsce zajęte, a kolejka nie wróciła (${body.phase})`)
+    await me.submitPatiently(paid, 15)
+    c.due = usdc(me.unit)
+    await join(c, late, e)
+    await admitted(c, w, late, e)
+  }),
   story('limit: kupuje ponad limit na osobę', 2, (r) => ({ rail: r.pick(RAILS), inTwo: r.chance(0.5) }), async (c, p, w, shop) => {
     const e = await shop.event({ price: 30, supply: 50 })
     // what PATCH /api/risk/events/:id/policy writes
