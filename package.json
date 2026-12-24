@@ -20,7 +20,8 @@
     "./uniswap": "./src/services/uniswap.ts",
     "./circle": "./src/services/circle.ts",
     "./satora": "./src/services/satora.ts",
-    "./postgres": "./src/services/postgres.ts"
+    "./postgres": "./src/services/postgres.ts",
+    "./mongo": "./src/services/mongo.ts"
   },
   "scripts": {
     "test": "node --test 'test/*.test.ts'",

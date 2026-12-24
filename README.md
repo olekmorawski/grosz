@@ -186,10 +186,11 @@ Kwoty poniżej 1 centa są pomijane jako zaokrąglenia. Stan pieniędzy Grosz cz
 | **SunSwap** (Tron) | zamiana TRX na USDT i wycena | tylko ta para |
 | **Jupiter** (Solana, we wtyczce Peltiera) | program i wycena zastępcza | nie sprawdza wszystkiego, co prawdziwy Jupiter |
 | **PostgreSQL** | prawdziwa baza, jednorazowa dla każdego świata | ustawiona na szybkość, nie na trwałość |
+| **MongoDB** | prawdziwa baza, jednorazowa dla każdego świata | działa na zwykłym zegarze, jeden węzeł zamiast trzech |
 
 Sieci EVM, Solana, Tron, Bitcoin i usługa Circle mają własne testy w `test/`. Testy sprawdzają wybrane zachowania, nie zgodność z prawdziwą siecią.
 
-Wszystko, co produkt wysyła na zewnątrz, ma przejść przez bramkę Grosza. Zwykłe zapytania HTTP trafiają tam przez ustawienia proxy. HTTPS jest odrzucane, więc adresy usług trzeba w wersji testowej zmienić na `http://`. Program, który ignoruje ustawienia proxy, ominie bramkę, dlatego nie dawaj mu prawdziwych kluczy ani adresów.
+Wszystko, co produkt wysyła na zewnątrz, ma przejść przez bramkę Grosza. Zwykłe zapytania HTTP trafiają tam przez ustawienia proxy. Połączenia WebSocket też, jeśli wtyczka poda im adres bramki. HTTPS jest odrzucane, więc adresy usług trzeba w wersji testowej zmienić na `http://`. Program, który ignoruje ustawienia proxy, ominie bramkę, dlatego nie dawaj mu prawdziwych kluczy ani adresów.
 
 ## Jak podłączyć swój projekt
 
@@ -386,3 +387,26 @@ PELTIER_PARTS=solana,tron node src/cli.ts run products/peltier/product.ts --worl
 - `PELTIER_PATCH=<plik.patch>` wkłada do kopii jeden celowy błąd (gotowe są w `products/peltier/old-bugs/`). Tak sprawdzamy, czy Grosz go sam znajdzie.
 - `GROSZ_KEEP_BUILD=1` zostawia pliki kompilatora (około 2 GB na każdy wybór części), żeby kolejna budowa była szybsza.
 - `PELTIER_LOG=peltier=debug` daje dokładniejsze logi.
+
+## TicketConnect: drugi podłączony produkt
+
+TicketConnect sprzedaje bilety. Wtyczka w `products/ticketconnect/` sprawdza płatności USDC na Base oraz karty i BLIK: prawdziwy backend z **kopii** repozytorium, prawdziwy kontrakt biletów i jednorazowa baza MongoDB. Stripe jest udawany (`stripe.ts`) i żyje tylko w tej wtyczce; prawdziwy nigdy nie jest pytany.
+
+Potrzebne dodatkowo: repozytorium w `../TicketConnect/TicketConnect` (albo `TICKETCONNECT_DIR`) z zainstalowanymi zależnościami, `bun`, `forge`, `mongod`.
+
+```sh
+node src/cli.ts run products/ticketconnect/product.ts --worlds 2 --payments 20
+```
+
+Odgrywane:
+
+- **USDC:** zakup dokładnie tak, jak robi to aplikacja, i zakup „do skutku”, zła kwota, płatność po czasie, zamknięta aplikacja, ostatnie bilety, kod rabatowy, zmiana ceny, zwrot, odwołany koncert, odsprzedaż, sprzedaż przez partnera (`/v1`) i wypłata dla organizatora.
+- **Karta i BLIK** (`karta:`): zwykły zakup, spóźnione lub zgubione powiadomienie Stripe, zamknięta aplikacja, zwrot, odwołany koncert, odsprzedaż, wypłata.
+- **Miejsca numerowane** (`miejsca:`), **poczekalnia** (`poczekalnia:`) i **limit na osobę** (`limit:`).
+- **Pieniądze trzymane w kontrakcie** (`kontrakt:`): wypłata po terminie, zwroty, dopłata z odsprzedaży.
+
+Jedną grupę wybiera `--only`, np. `--only miejsca`.
+
+Nieodegrane: dopłata do lepszego biletu, sprzedaż na bramce (POS), PayPal i ekrany aplikacji.
+
+- `TICKETCONNECT_REF=<commit>` uruchamia starszą wersję backendu.

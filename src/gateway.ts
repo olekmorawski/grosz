@@ -1,4 +1,5 @@
 import http from 'node:http'
+import net from 'node:net'
 import type { Clock } from './clock.ts'
 
 export interface GatewayRequest {
@@ -50,6 +51,9 @@ export class Gateway {
   requests = 0
   private readonly upstreams = new Map<string, Handler | string>()
   private readonly patient = new Set<string>()
+  /** Where WebSockets of a host go, and those open now. */
+  private readonly sockets = new Map<string, string>()
+  private readonly lines = new Set<{ host: string; cut: () => void }>()
   private readonly rules = new Set<Rule>()
   private readonly agent = new http.Agent({ keepAlive: true, maxSockets: 64 })
   private readonly server: http.Server
@@ -63,6 +67,7 @@ export class Gateway {
       this.miss(String(req.url).replace(/:\d+$/, ''))
       socket.end('HTTP/1.1 502 Not simulated\r\n\r\n')
     })
+    this.server.on('upgrade', (req, socket, head) => this.tunnel(req, socket as net.Socket, head))
     this.server.on('clientError', (_e, socket) => socket.destroy())
   }
 
@@ -73,6 +78,7 @@ export class Gateway {
 
   stop(): void {
     this.agent.destroy()
+    for (const l of this.lines) l.cut()
     this.server.closeAllConnections()
     this.server.close()
   }
@@ -84,6 +90,11 @@ export class Gateway {
   route(host: string, to: Handler | string, options: { patient?: boolean } = {}): void {
     this.upstreams.set(host, to)
     if (options.patient) this.patient.add(host)
+  }
+
+  /** Lets WebSockets of `host` through to a base URL. */
+  routeSockets(host: string, to: string): void {
+    this.sockets.set(host, to)
   }
 
   hosts(): string[] {
@@ -105,7 +116,28 @@ export class Gateway {
   /** Breaks matching requests until the returned function is called. */
   break(rule: Rule): () => void {
     this.rules.add(rule)
+    if (!rule.writes && rule.how !== 'slow') for (const l of this.lines) if (rule.host(l.host)) l.cut()
     return () => this.rules.delete(rule)
+  }
+
+  /** A WebSocket to an upstream given as a base URL. An outage of that host cuts the line; subscriptions do not hold up time. */
+  private tunnel(req: http.IncomingMessage, client: net.Socket, head: Buffer): void {
+    const { host, path } = target(req)
+    const to = this.sockets.get(host)
+    client.on('error', () => client.destroy())
+    if (!to) return (this.miss(host), void client.destroy())
+    const down = () => [...this.rules].some((r) => r.host(host) && !r.writes && r.how !== 'slow' && r.random() < r.p)
+    if (down()) return void client.destroy()
+    const u = new URL(to)
+    const server = net.connect(Number(u.port), u.hostname, () => {
+      const headers = req.rawHeaders.map((h, i) => (i % 2 ? `${h}\r\n` : `${h}: `)).join('')
+      server.write(`${req.method} ${path} HTTP/1.1\r\n${headers}\r\n`)
+      server.write(head)
+      client.pipe(server).pipe(client)
+    })
+    const line = { host, cut: () => (client.destroy(), server.destroy()) }
+    this.lines.add(line)
+    for (const s of [client, server]) s.on('error', line.cut).on('close', () => (line.cut(), this.lines.delete(line)))
   }
 
   private miss(host: string): void {

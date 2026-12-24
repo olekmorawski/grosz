@@ -78,6 +78,7 @@ export class EvmChain implements Part {
     this.direct = `http://127.0.0.1:${port}`
     const host = `${options.name.toLowerCase().replaceAll(' ', '-')}.rpc`
     world.gateway.route(host, async (req) => (await this.settled, this.holding ? this.answerHolding(req.json()) : this.direct))
+    world.gateway.routeSockets(host, this.direct)
     this.rpc = world.gateway.url(host)
     this.client = createPublicClient({ transport: http(this.direct, { retryCount: 0 }), pollingInterval: 50 })
     this.reader = createPublicClient({
@@ -126,9 +127,13 @@ export class EvmChain implements Part {
   async mine(now = this.world.clock.now()): Promise<void> {
     this.lastBlock = now
     this.mining = this.mining.then(async () => {
-      const latest = await this.client.getBlock()
-      const timestamp = BigInt(Math.floor(now / 1000))
-      await this.call('evm_mine', [{ timestamp: Number(timestamp > latest.timestamp ? timestamp : latest.timestamp + 1n) }])
+      const next = async () => {
+        const latest = await this.client.getBlock()
+        const timestamp = BigInt(Math.floor(now / 1000))
+        await this.call('evm_mine', [{ timestamp: Number(timestamp > latest.timestamp ? timestamp : latest.timestamp + 1n) }])
+      }
+      // a reorg can put another block on top between the read and the call
+      await next().catch(next)
       await this.deliver()
     })
     await this.mining
